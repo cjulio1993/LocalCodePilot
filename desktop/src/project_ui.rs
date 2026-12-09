@@ -48,7 +48,19 @@ pub(super) enum HttpAvailability {
 }
 
 impl HttpAvailability {
-    fn label(self) -> &'static str {
+    /// The result of an HTTP check, as the list and the project page show it.
+    pub(super) fn from_health(status: &HttpHealthStatus) -> Self {
+        match status {
+            HttpHealthStatus::Healthy { status_code, .. } => Self::Responding(*status_code),
+            HttpHealthStatus::Attention { status_code, .. } if (400..500).contains(status_code) => {
+                Self::ServerAnswered(*status_code)
+            }
+            HttpHealthStatus::Attention { status_code, .. } => Self::Error(*status_code),
+            HttpHealthStatus::Unreachable { .. } => Self::NoResponse,
+        }
+    }
+
+    pub(super) fn label(self) -> &'static str {
         match self {
             Self::Responding(_) => "Site respondendo",
             Self::ServerAnswered(404) => "Servidor respondeu; página não encontrada",
@@ -59,7 +71,7 @@ impl HttpAvailability {
     }
 
     /// Technical detail shown on hover.
-    fn detail(self) -> String {
+    pub(super) fn detail(self) -> String {
         match self {
             Self::Responding(code) | Self::ServerAnswered(code) | Self::Error(code) => {
                 format!("Código HTTP {code}")
@@ -68,7 +80,7 @@ impl HttpAvailability {
         }
     }
 
-    fn color(self) -> Color32 {
+    pub(super) fn color(self) -> Color32 {
         match self {
             Self::Responding(_) => theme::SUCCESS,
             Self::ServerAnswered(_) => theme::MUTED,
@@ -469,20 +481,7 @@ fn decide(facts: &ProjectFacts<'_>) -> ProjectSummary {
             .or(facts.container_url)
             .map(str::to_owned);
         let http = match (facts.running, facts.http) {
-            (true, Some(HttpHealthStatus::Healthy { status_code, .. })) => {
-                Some(HttpAvailability::Responding(*status_code))
-            }
-            (true, Some(HttpHealthStatus::Attention { status_code, .. }))
-                if (400..500).contains(status_code) =>
-            {
-                Some(HttpAvailability::ServerAnswered(*status_code))
-            }
-            (true, Some(HttpHealthStatus::Attention { status_code, .. })) => {
-                Some(HttpAvailability::Error(*status_code))
-            }
-            (true, Some(HttpHealthStatus::Unreachable { .. })) => {
-                Some(HttpAvailability::NoResponse)
-            }
+            (true, Some(status)) => Some(HttpAvailability::from_health(status)),
             _ => None,
         };
         return ProjectSummary {

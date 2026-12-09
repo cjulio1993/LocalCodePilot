@@ -6,6 +6,16 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ## [Não publicado]
 
+### Corrigido
+
+- A cópia das configurações que o atualizador faz antes de instalar deixou de incluir as cópias de recuperação da gravação segura (`.bak`, `.tmp`, `.ilegivel-…`, `.versao-…`). Quando a versão nova não abre e as configurações voltam, cada arquivo é restaurado pela mesma gravação segura: o arquivo atual vira `.bak`, nada é gravado sobre um arquivo ilegível guardado, e uma cópia JSON inválida não substitui o arquivo atual.
+- Em **O que roda**, na página do projeto, o estado de cada serviço usa só **Rodando**, **Parado**, **Iniciando** e **Com problema**. A verificação do site aparece embaixo, com as mesmas palavras da lista de Projetos (**Site respondendo**, **Site com erro**, **Site sem resposta**…), no lugar de "Saudável", "HTTP sem resposta", "HTTP com atenção", "HTTP não verificado", "Executando" e "Falhou". Uma porta ocupada aparece como **Com problema**, com o motivo embaixo, como antes.
+
+### Alterado
+
+- A atualização pelo app deixa de ser chamada de experimental no README e na Ajuda: você escolhe quando atualizar, o app verifica o download antes de instalar e, se a nova versão não abrir, tenta voltar à anterior.
+- O README diz a data e o alcance da validação das linguagens: na auditoria de 2026-11-25, Node.js e sites HTML foram executados no Windows 11; as demais linhas têm testes automatizados e validações de versões anteriores.
+
 ## [1.0.0-alpha.2] - 2026-12-09
 
 ### Adicionado

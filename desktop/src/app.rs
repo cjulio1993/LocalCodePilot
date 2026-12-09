@@ -3983,28 +3983,18 @@ impl LocalCodePilot {
                                 (health, running.http_health_receiver.is_some())
                             })
                             .unwrap_or((None, false));
+                        // The badge shows one of the four states (T041, D-01); a port conflict is
+                        // a problem whose reason is written under the row. The site, when it was
+                        // checked, is a separate line with the same words as the project list.
                         let (state_label, state_color) = if port_conflict.is_some() {
-                            ("Porta ocupada", Color32::from_rgb(235, 87, 87))
-                        } else if matches!(
-                            http_health.as_ref().map(|health| &health.status),
-                            Some(HttpHealthStatus::Unreachable { .. })
-                        ) {
-                            ("HTTP sem resposta", Color32::from_rgb(235, 87, 87))
-                        } else if matches!(
-                            http_health.as_ref().map(|health| &health.status),
-                            Some(HttpHealthStatus::Attention { .. })
-                        ) {
-                            ("HTTP com atenção", Color32::from_rgb(255, 205, 75))
-                        } else if matches!(
-                            http_health.as_ref().map(|health| &health.status),
-                            Some(HttpHealthStatus::Healthy { .. })
-                        ) {
-                            ("Saudável", theme::SUCCESS)
-                        } else if command.state == ProcessState::Running && server_url.is_some() {
-                            ("HTTP não verificado", theme::PRIMARY)
+                            ("Com problema", theme::WARNING)
                         } else {
                             process_state_display(command.state)
                         };
+                        let site = http_health
+                            .as_ref()
+                            .filter(|_| command.state == ProcessState::Running)
+                            .map(|health| project_ui::HttpAvailability::from_health(&health.status));
                         // One row per service (T037.02): Serviço · Estado · Porta, then the
                         // actions, always in the same place. A failure says why and what to do
                         // under the row; the rest is one click away in Detalhes.
@@ -4160,7 +4150,18 @@ impl LocalCodePilot {
                                     let (size, layout) = column(130.0);
                                     ui.allocate_ui_with_layout(size, layout, |ui| {
                                         ui.set_min_width(size.x);
-                                        runtime_badge(ui, state_label, state_color);
+                                        ui.vertical(|ui| {
+                                            ui.spacing_mut().item_spacing.y = 2.0;
+                                            runtime_badge(ui, state_label, state_color);
+                                            if let Some(site) = site {
+                                                ui.label(
+                                                    RichText::new(site.label())
+                                                        .color(site.color())
+                                                        .size(theme::TEXT_DETAIL),
+                                                )
+                                                .on_hover_text(site.detail());
+                                            }
+                                        });
                                     });
                                     let (size, layout) = column(56.0);
                                     ui.allocate_ui_with_layout(size, layout, |ui| {
@@ -7069,11 +7070,12 @@ fn service_history_status(status: &str) -> &'static str {
 
 fn process_state_display(state: ProcessState) -> (&'static str, Color32) {
     match state {
-        ProcessState::Stopped => ("Parado", theme::MUTED),
-        ProcessState::Completed => ("Concluído", theme::SUCCESS),
-        ProcessState::Starting => ("Iniciando", Color32::from_rgb(255, 205, 75)),
-        ProcessState::Running => ("Executando", theme::SUCCESS),
-        ProcessState::Failed => ("Falhou", Color32::from_rgb(235, 87, 87)),
+        // Only the four states of the fixed vocabulary (T041, D-01). A command that ended on its
+        // own is Parado; one that failed is Com problema, with the reason under the row.
+        ProcessState::Stopped | ProcessState::Completed => ("Parado", theme::MUTED),
+        ProcessState::Starting => ("Iniciando", theme::PRIMARY),
+        ProcessState::Running => ("Rodando", theme::SUCCESS),
+        ProcessState::Failed => ("Com problema", theme::WARNING),
     }
 }
 
