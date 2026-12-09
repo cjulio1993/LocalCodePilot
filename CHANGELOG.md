@@ -6,6 +6,8 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ## [Não publicado]
 
+## [1.0.0-alpha.2] - 2026-12-09
+
 ### Adicionado
 
 - **Alterar dados de conexão:** na seção **Banco de dados** da página do projeto, e no aviso quando o banco recusa o acesso, não encontra o banco ou faltam dados, um formulário com **Nome do banco**, **Usuário** e **Nova senha** ("Deixe em branco para manter a senha atual.") grava no arquivo do próprio projeto (`.env`, `.env.local` ou `wp-config.php`) só as chaves alteradas, preservando o resto do arquivo. A confirmação **Alterar a conexão do banco?** diz o arquivo e as chaves; o app guarda uma cópia protegida fora do projeto, testa a conexão de novo e diz o resultado ("Dados salvos. A conexão com o banco funcionou." ou "Dados salvos, mas o banco ainda recusou a conexão."). **Desfazer a alteração** devolve a configuração anterior se o arquivo não mudou depois. A senha nunca aparece; num arquivo rastreado pelo Git a senha não é gravada; valores que vêm de variável, definidos duas vezes ou dentro de condição no `wp-config.php` ficam para edição manual.
@@ -405,7 +407,8 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 - Automação de release com pacote ZIP e arquivo de verificação SHA-256.
 - Etapa opcional de assinatura Authenticode por Microsoft Artifact Signing.
 
-[Não publicado]: https://github.com/cjulio1993/LocalCodePilot/compare/v1.0.0-alpha.1...HEAD
+[Não publicado]: https://github.com/cjulio1993/LocalCodePilot/compare/v1.0.0-alpha.2...HEAD
+[1.0.0-alpha.2]: https://github.com/cjulio1993/LocalCodePilot/compare/v1.0.0-alpha.1...v1.0.0-alpha.2
 [1.0.0-alpha.1]: https://github.com/cjulio1993/LocalCodePilot/compare/v0.4.0-alpha.10...v1.0.0-alpha.1
 [0.4.0-alpha.1]: https://github.com/cjulio1993/LocalCodePilot/compare/v0.3.0-alpha.1...v0.4.0-alpha.1
 [0.3.0-alpha.1]: https://github.com/cjulio1993/LocalCodePilot/releases/tag/v0.3.0-alpha.1
