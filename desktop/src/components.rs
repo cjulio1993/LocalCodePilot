@@ -110,6 +110,70 @@ pub(super) fn empty_hint(ui: &mut egui::Ui, text: &str) {
     );
 }
 
+/// A search field that looks like one before it has the focus (alpha.2): a magnifying glass,
+/// a border with 3:1 contrast and, with the focus, the blue border. The list filters as you
+/// type; Esc clears the text. `focus` moves the keyboard focus here (Ctrl+F).
+pub(super) fn search_field(
+    ui: &mut egui::Ui,
+    id_salt: &str,
+    text: &mut String,
+    hint: &str,
+    width: f32,
+    focus: bool,
+) -> egui::Response {
+    let id = ui.make_persistent_id(("search-field", id_salt));
+    if focus {
+        ui.memory_mut(|memory| memory.request_focus(id));
+    }
+    let focused = ui.memory(|memory| memory.has_focus(id));
+    let stroke = if focused {
+        Stroke::new(1.0, theme::PRIMARY)
+    } else {
+        Stroke::new(1.0, theme::FIELD_BORDER)
+    };
+    Frame::new()
+        .fill(theme::SURFACE)
+        .stroke(stroke)
+        .corner_radius(8)
+        .inner_margin(Margin::symmetric(10, 6))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                // Painted, not a label: a screen reader would read the glyph.
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    egui_phosphor::regular::MAGNIFYING_GLASS,
+                    egui::FontId::proportional(15.0),
+                    theme::MUTED,
+                );
+                let response = ui.add(
+                    egui::TextEdit::singleline(text)
+                        .id(id)
+                        .frame(egui::Frame::NONE)
+                        .hint_text(hint)
+                        .desired_width((width - 42.0).max(80.0)),
+                );
+                // The text edit gives up the focus on Esc; the text goes with it.
+                if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+                    text.clear();
+                }
+                name_search_field(&response, hint, text);
+                response
+            })
+            .inner
+        })
+        .inner
+}
+
+/// Ctrl+F (Cmd+F on the Mac), taken only when no dialog is open.
+pub(super) fn find_shortcut(ui: &egui::Ui) -> bool {
+    ui.memory(|memory| memory.top_modal_layer().is_none())
+        && ui.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::F))
+}
+
 fn primary_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
     announced(
         ui.add(
