@@ -12,9 +12,9 @@ O CI falha se a versão do app não tiver a sua seção válida aqui.
 
 ## 1.0.0-alpha.2
 
-- Altere o nome do banco, o usuário e a senha do projeto pelo app, com confirmação e Desfazer.
-- Ambiente mostra primeiro as conexões com problema, e os avisos dizem quais projetos estão rodando.
-- Parar o banco de dados não aparece mais enquanto um projeto que usa o banco está rodando.
+- Altere os dados de conexão do banco pelo app, confira o resultado e desfaça a alteração se precisar.
+- Ambiente destaca conexões com problema; avisos mostram quais projetos impedem uma ação.
+- Encontre mais rápido a ajuda para um projeto com problema.
 
 ## 1.0.0-alpha.1
 
