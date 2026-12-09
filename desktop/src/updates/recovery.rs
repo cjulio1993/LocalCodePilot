@@ -310,9 +310,20 @@ fn workspace_state_without_logs(path: &Path) -> Option<Vec<u8>> {
     serde_json::to_vec_pretty(&state).ok()
 }
 
-/// Copies the top-level configuration files (not the updater's own files) to
-/// `backups/antes-de-<version>` and keeps only that copy. The saved logs stay
-/// out of it.
+/// Copies left by the safe persistence of the configuration (T021): the previous valid copy
+/// (`.bak`), a write in progress (`.tmp`), a file kept because it could not be read
+/// (`.ilegivel-…`) and a state saved by a newer version (`.versao-…`). They are recovery
+/// material, not configuration: the backup leaves them where they are (T041, D-03).
+fn is_persistence_copy(name: &str) -> bool {
+    name.ends_with(".bak")
+        || name.ends_with(".tmp")
+        || name.contains(".ilegivel-")
+        || name.contains(".versao-")
+}
+
+/// Copies the top-level configuration files (not the updater's own files nor the copies of
+/// the safe persistence) to `backups/antes-de-<version>` and keeps only that copy. The saved
+/// logs stay out of it.
 pub(super) fn backup_configuration(config_directory: &Path, version: &str) -> io::Result<PathBuf> {
     let safe_version: String = version
         .chars()
@@ -328,8 +339,9 @@ pub(super) fn backup_configuration(config_directory: &Path, version: &str) -> io
                 continue;
             };
             let name = entry.file_name();
-            let is_updater_file = name.to_string_lossy().starts_with("update-");
-            if !metadata.is_file() || is_updater_file {
+            let text = name.to_string_lossy();
+            let is_updater_file = text.starts_with("update-");
+            if !metadata.is_file() || is_updater_file || is_persistence_copy(&text) {
                 continue;
             }
             if name == WORKSPACE_STATE_FILE {
@@ -356,7 +368,10 @@ pub(super) fn backup_configuration(config_directory: &Path, version: &str) -> io
     Ok(destination)
 }
 
-/// Copies a configuration backup back into the configuration directory.
+/// Copies a configuration backup back into the configuration directory with the safe
+/// persistence of the configuration (T021): each file is replaced through a temporary file
+/// and a rename, the current copy is kept as `.bak`, and an unreadable current file is never
+/// written over. A JSON file whose copy is not valid JSON is left as it is.
 pub(super) fn restore_configuration(config_directory: &Path, backup: &Path) -> io::Result<()> {
     let backups = config_directory.join(CONFIG_BACKUPS_DIRECTORY);
     let inside_backups = backup.parent() == Some(backups.as_path())
@@ -368,9 +383,21 @@ pub(super) fn restore_configuration(config_directory: &Path, backup: &Path) -> i
             "cópia de configurações fora da pasta esperada",
         ));
     }
+    let is_json = |bytes: &[u8]| serde_json::from_slice::<serde_json::Value>(bytes).is_ok();
     for entry in fs::read_dir(backup)?.flatten() {
-        if entry.file_type().is_ok_and(|kind| kind.is_file()) {
-            fs::copy(entry.path(), config_directory.join(entry.file_name()))?;
+        if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            continue;
+        }
+        let name = entry.file_name();
+        let contents = fs::read(entry.path())?;
+        let target = config_directory.join(&name);
+        if name.to_string_lossy().ends_with(".json") {
+            if !is_json(&contents) {
+                continue;
+            }
+            crate::storage::write(&target, &contents, is_json)?;
+        } else {
+            crate::storage::write(&target, &contents, |_| true)?;
         }
     }
     Ok(())
@@ -697,6 +724,66 @@ mod tests {
         fs::create_dir(config.join("workspace-state.json")).unwrap();
 
         assert!(restore_configuration(&config, &backup).is_err());
+        fs::remove_dir_all(config).unwrap();
+    }
+
+    #[test]
+    fn configuration_backup_leaves_the_copies_of_the_safe_persistence_out() {
+        let config = temporary_directory("config-copies");
+        fs::write(config.join("workspace-state.json"), BEFORE).unwrap();
+        fs::write(config.join("scan-roots.txt"), "C:\\projects").unwrap();
+        fs::write(config.join("servidores.json"), "{}").unwrap();
+        for copy in [
+            "workspace-state.json.bak",
+            "workspace-state.json.tmp",
+            "workspace-state.json.ilegivel-20261125-010101",
+            "workspace-state.json.versao-9",
+            "scan-roots.txt.bak",
+        ] {
+            fs::write(config.join(copy), "copy").unwrap();
+        }
+
+        let backup = backup_configuration(&config, "1.0.0-alpha.3").unwrap();
+        let mut names: Vec<_> = fs::read_dir(&backup)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            ["scan-roots.txt", "servidores.json", "workspace-state.json"]
+        );
+        fs::remove_dir_all(config).unwrap();
+    }
+
+    #[test]
+    fn restoring_goes_through_the_safe_persistence() {
+        let config = temporary_directory("config-safe-restore");
+        fs::write(config.join("workspace-state.json"), BEFORE).unwrap();
+        fs::write(config.join("scan-roots.txt"), "C:\\projects").unwrap();
+        let backup = backup_configuration(&config, "1.0.0-alpha.3").unwrap();
+
+        // The new version wrote its own (valid) state; the backup of a JSON file got damaged.
+        let after = r#"{"last_page":"after"}"#;
+        fs::write(config.join("workspace-state.json"), after).unwrap();
+        fs::write(config.join("scan-roots.txt"), "D:\\other").unwrap();
+        fs::write(backup.join("project-cache.json"), "not json").unwrap();
+        fs::write(config.join("project-cache.json"), "[]").unwrap();
+
+        restore_configuration(&config, &backup).unwrap();
+        let read = |name: &str| fs::read_to_string(config.join(name)).unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&read("workspace-state.json")).unwrap(),
+            serde_json::from_str::<serde_json::Value>(BEFORE).unwrap()
+        );
+        // What the new version had written is kept as the previous copy, not lost.
+        assert_eq!(read("workspace-state.json.bak"), after);
+        assert_eq!(read("scan-roots.txt"), "C:\\projects");
+        assert_eq!(read("scan-roots.txt.bak"), "D:\\other");
+        // A damaged JSON copy is not written over the current file.
+        assert_eq!(read("project-cache.json"), "[]");
+        assert!(!config.join("workspace-state.json.tmp").exists());
         fs::remove_dir_all(config).unwrap();
     }
 
