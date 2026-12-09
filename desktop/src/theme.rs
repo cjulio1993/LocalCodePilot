@@ -4,6 +4,10 @@ pub const BACKGROUND: Color32 = Color32::from_rgb(15, 17, 23);
 pub const SIDEBAR: Color32 = Color32::from_rgb(18, 21, 28);
 pub const SURFACE: Color32 = Color32::from_rgb(26, 29, 38);
 pub const BORDER: Color32 = Color32::from_rgb(44, 49, 60);
+/// The border of fields and filters before they have the focus: 3:1 against the page and
+/// the surface (WCAG 1.4.11), where BORDER is only decoration (alpha.2: the search of
+/// Projetos looked like loose text).
+pub const FIELD_BORDER: Color32 = Color32::from_rgb(98, 105, 120);
 pub const PRIMARY: Color32 = Color32::from_rgb(79, 140, 255);
 /// The fill of buttons with white text: 5.2:1 with white, where PRIMARY gives 3.2:1
 /// (T039.02, CA-10). PRIMARY stays for links and accents on the dark background.
@@ -98,5 +102,20 @@ mod tests {
         assert!(contrast(PRIMARY_FILL, SURFACE) >= 3.0);
         // The old fill did not pass, which is why PRIMARY_FILL exists.
         assert!(contrast(Color32::WHITE, PRIMARY) < 4.5);
+    }
+
+    #[test]
+    fn fields_and_filters_have_a_visible_border() {
+        // Interface components against what surrounds them: 3:1, before and with the focus.
+        for border in [FIELD_BORDER, PRIMARY] {
+            for background in [BACKGROUND, SURFACE] {
+                assert!(
+                    contrast(border, background) >= 3.0,
+                    "{border:?} on {background:?}"
+                );
+            }
+        }
+        // The decorative border does not pass, which is why FIELD_BORDER exists.
+        assert!(contrast(BORDER, BACKGROUND) < 3.0);
     }
 }

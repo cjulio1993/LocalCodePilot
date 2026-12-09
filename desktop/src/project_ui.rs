@@ -1305,17 +1305,18 @@ impl LocalCodePilot {
         let folders = self.distinguishing_folders();
         let mut filter = ProjectFilter::from_key(&self.workspace_state.project_filter);
         let old_filter = filter;
+        let find = components::find_shortcut(ui);
         ui.horizontal_wrapped(|ui| {
-            let search = ui.add(
-                egui::TextEdit::singleline(&mut self.search)
-                    .hint_text("Buscar projeto, serviço, porta ou container")
-                    .desired_width(ui.available_width().min(320.0)),
-            );
-            name_search_field(
-                &search,
+            let width = ui.available_width().min(340.0);
+            components::search_field(
+                ui,
+                "projects",
+                &mut self.search,
                 "Buscar projeto, serviço, porta ou container",
-                &self.search,
-            );
+                width,
+                find,
+            )
+            .on_hover_text("Atalho: Ctrl+F");
             ui.add_space(8.0);
             // A filter narrows the list; clicking it again shows every project.
             for (option, label) in [
@@ -1324,7 +1325,12 @@ impl LocalCodePilot {
                 (ProjectFilter::Stopped, "Parado"),
             ] {
                 let selected = filter == option;
-                let response = ui.add(egui::Button::selectable(selected, label).corner_radius(14));
+                // The border makes an unselected filter look like a button, not loose text.
+                let response = ui.add(
+                    egui::Button::selectable(selected, label)
+                        .stroke(Stroke::new(1.0, theme::FIELD_BORDER))
+                        .corner_radius(14),
+                );
                 response.widget_info(|| {
                     egui::WidgetInfo::selected(
                         egui::Role::Button,

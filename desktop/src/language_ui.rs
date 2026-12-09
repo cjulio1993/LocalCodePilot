@@ -246,12 +246,15 @@ impl LocalCodePilot {
         let checking = self.languages.pending.is_some();
         let check = ui
             .horizontal_wrapped(|ui| {
-                let search = ui.add(
-                    egui::TextEdit::singleline(&mut self.languages.filter)
-                        .hint_text("Buscar linguagem")
-                        .desired_width(260.0),
+                let find = components::find_shortcut(ui);
+                components::search_field(
+                    ui,
+                    "languages",
+                    &mut self.languages.filter,
+                    "Buscar linguagem",
+                    280.0,
+                    find,
                 );
-                announced(search, egui::Role::SearchInput, "Buscar linguagem");
                 let clicked = ui
                     .add_enabled(!checking, egui::Button::new("Verificar de novo"))
                     .clicked();

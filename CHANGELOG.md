@@ -17,6 +17,7 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ### Corrigido
 
+- A busca de **Projetos** parecia ter sumido: sem o cursor, o campo não tinha borda nem lupa e se confundia com a página. Agora tem lupa e borda visível (contraste de 3:1, com teste), e os filtros **Com problema**, **Rodando** e **Parado** ganharam moldura de botão. As buscas de containers e de linguagens, em **Ambiente**, usam o mesmo campo. **Ctrl+F** leva o cursor à busca da página, e **Esc** limpa o texto.
 - Um `$` sozinho num valor do `.env` (por exemplo, numa senha) não faz mais o app achar que o valor é uma variável: só `${…}` é variável, como no próprio carregador do Laravel. Valores entre aspas com escapes (`\"` no `.env`, `\'` no `wp-config.php`) são lidos como o projeto os lê.
 - O botão de confirmar das confirmações compartilhadas (por exemplo, "Parar o banco de dados?") ganhou o mesmo contraste dos outros botões azuis.
 - **Parar o banco de dados** aparecia mesmo com um projeto que usa o banco rodando, e o aviso "Para parar o banco de dados, pare primeiro: …" nunca aparecia: a verificação de projeto rodando sempre respondia que não. Agora o banco de um projeto que roda não é oferecido para parar. O defeito existia desde a 0.4.0-alpha.10; a confirmação antes de parar continuava aparecendo.

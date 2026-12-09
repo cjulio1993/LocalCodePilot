@@ -339,7 +339,7 @@ const SECTIONS: &[HelpSection] = &[
             ),
             Block::Item(
                 "Busca",
-                "em Projetos, a busca encontra o projeto pelo nome ou pela pasta e também pelo serviço, pela porta ou pelo container, e diz o que encontrou. Com um motor parado, os containers dele não entram na busca.",
+                "em Projetos, a busca encontra o projeto pelo nome ou pela pasta e também pelo serviço, pela porta ou pelo container, e diz o que encontrou. Com um motor parado, os containers dele não entram na busca. Ctrl+F leva o cursor à busca, e Esc limpa o texto.",
             ),
             Block::Item(
                 "Linguagens neste computador",

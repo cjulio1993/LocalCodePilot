@@ -2034,12 +2034,15 @@ impl LocalCodePilot {
             && (!self.container_state.projects.is_empty()
                 || !self.container_state.runtime_containers.is_empty())
         {
-            let search = ui.add(
-                egui::TextEdit::singleline(&mut self.container_state.filter)
-                    .hint_text("Buscar projeto ou serviço")
-                    .desired_width(320.0),
+            let find = components::find_shortcut(ui);
+            components::search_field(
+                ui,
+                "containers",
+                &mut self.container_state.filter,
+                "Buscar projeto ou serviço",
+                340.0,
+                find,
             );
-            announced(search, egui::Role::SearchInput, "Buscar projeto ou serviço");
             ui.add_space(8.0);
         }
         let filter = self.container_state.filter.trim().to_lowercase();
