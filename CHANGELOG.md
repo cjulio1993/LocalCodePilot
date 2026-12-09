@@ -21,6 +21,10 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 - O botão de confirmar das confirmações compartilhadas (por exemplo, "Parar o banco de dados?") ganhou o mesmo contraste dos outros botões azuis.
 - **Parar o banco de dados** aparecia mesmo com um projeto que usa o banco rodando, e o aviso "Para parar o banco de dados, pare primeiro: …" nunca aparecia: a verificação de projeto rodando sempre respondia que não. Agora o banco de um projeto que roda não é oferecido para parar. O defeito existia desde a 0.4.0-alpha.10; a confirmação antes de parar continuava aparecendo.
 
+### Segurança
+
+- Atualizada a dependência `serde_json` para corrigir os alertas RUSTSEC-2026-0649, RUSTSEC-2026-0650 e RUSTSEC-2026-0659, e trocadas versões de `serde` e `pin-project-lite` retiradas do crates.io.
+
 ## [1.0.0-alpha.1] - 2026-11-28
 
 ### Adicionado

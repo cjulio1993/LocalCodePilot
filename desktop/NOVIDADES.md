@@ -10,6 +10,12 @@ O app mostra esta lista uma vez depois de atualizar, em "LocalCodePilot atualiza
 
 O CI falha se a versão do app não tiver a sua seção válida aqui.
 
+## 1.0.0-alpha.2
+
+- Altere o nome do banco, o usuário e a senha do projeto pelo app, com confirmação e Desfazer.
+- Ambiente mostra primeiro as conexões com problema, e os avisos dizem quais projetos estão rodando.
+- Parar o banco de dados não aparece mais enquanto um projeto que usa o banco está rodando.
+
 ## 1.0.0-alpha.1
 
 - Encontre seus projetos em uma lista, com busca, estado e próxima ação.
