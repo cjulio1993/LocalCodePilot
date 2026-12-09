@@ -1316,7 +1316,11 @@ impl LocalCodePilot {
                 width,
                 find,
             )
-            .on_hover_text("Atalho: Ctrl+F");
+            .on_hover_text(if cfg!(target_os = "macos") {
+                "Atalho: Cmd+F"
+            } else {
+                "Atalho: Ctrl+F"
+            });
             ui.add_space(8.0);
             // A filter narrows the list; clicking it again shows every project.
             for (option, label) in [
