@@ -10,6 +10,12 @@ O app mostra esta lista uma vez depois de atualizar, em "LocalCodePilot atualiza
 
 O CI falha se a versão do app não tiver a sua seção válida aqui.
 
+## 1.0.0-alpha.2
+
+- Altere os dados de conexão do banco pelo app, confira o resultado e desfaça a alteração se precisar.
+- Ambiente destaca conexões com problema; avisos mostram quais projetos impedem uma ação.
+- Encontre mais rápido a ajuda para um projeto com problema.
+
 ## 1.0.0-alpha.1
 
 - Encontre seus projetos em uma lista, com busca, estado e próxima ação.

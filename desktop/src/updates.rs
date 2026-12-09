@@ -2068,6 +2068,32 @@ mod tests {
     }
 
     #[test]
+    fn the_first_1_0_alpha_sees_the_second() {
+        let assets = [
+            "LocalCodePilot-1.0.0-alpha.2-macos-universal.dmg",
+            "LocalCodePilot-1.0.0-alpha.2-windows-x64.exe",
+            "LocalCodePilot-1.0.0-alpha.2-windows-x64.zip",
+            "LocalCodePilotSetup-1.0.0-alpha.2-windows-x64.exe",
+            "SHA256SUMS.txt",
+            "SHA256SUMS.txt.sig",
+        ];
+        let update = select_update_for_os(
+            release_with_assets("1.0.0-alpha.2", &assets),
+            &Version::parse("1.0.0-alpha.1").unwrap(),
+            "windows",
+        )
+        .unwrap();
+        assert_eq!(update.version, "1.0.0-alpha.2");
+        assert!(
+            update
+                .installer_url
+                .as_deref()
+                .unwrap()
+                .ends_with("/LocalCodePilotSetup-1.0.0-alpha.2-windows-x64.exe")
+        );
+    }
+
+    #[test]
     fn picks_the_update_executable_from_the_real_alpha_8_asset_list() {
         // Asset order as returned by the GitHub API for v0.4.0-alpha.8 (#97):
         // the installer comes before the update executable.
