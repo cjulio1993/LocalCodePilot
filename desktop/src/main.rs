@@ -9,6 +9,7 @@ mod diagnostic_export;
 mod pages;
 mod secrets;
 mod storage;
+mod telemetry;
 mod theme;
 mod update_progress_ui;
 mod update_window;

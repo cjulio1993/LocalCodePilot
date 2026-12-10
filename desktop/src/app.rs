@@ -35,6 +35,8 @@ use process_state::{
 };
 #[path = "recovery_ui.rs"]
 mod recovery_ui;
+#[path = "telemetry_ui.rs"]
+mod telemetry_ui;
 #[path = "whats_new_ui.rs"]
 mod whats_new_ui;
 use semver::Version;
@@ -561,6 +563,9 @@ pub struct LocalCodePilot {
     whats_new_focus_return: Option<egui::Id>,
     last_workspace_save: Instant,
     workspace_save_error_reported: bool,
+    /// Opt-in usage statistics (T043); inert without a collection endpoint.
+    telemetry: crate::telemetry::Telemetry,
+    telemetry_update_failure_reported: bool,
     /// The update: check, offer, download, confirmation and restart (T023).
     update_session: UpdateSession,
     container_state: container_ui::ContainerState,
@@ -711,6 +716,13 @@ impl LocalCodePilot {
             whats_new_focus_return: None,
             last_workspace_save: Instant::now(),
             workspace_save_error_reported: false,
+            telemetry: {
+                let mut telemetry =
+                    crate::telemetry::Telemetry::for_app(config::config_directory());
+                telemetry.record_start(&ring::rand::SystemRandom::new());
+                telemetry
+            },
+            telemetry_update_failure_reported: false,
             update_session: UpdateSession::new(
                 update_check,
                 available_update,
@@ -1901,8 +1913,10 @@ impl LocalCodePilot {
                     self.notify(format!("{} iniciado (PID {process_id})", process.name));
                 }
                 self.record_process_history(id);
+                self.record_usage(telemetry_ui::started(true));
             }
             Err(error) => {
+                self.record_usage(telemetry_ui::started(false));
                 self.managed.assigned_ports.remove(id);
                 self.managed.processes[index].state = ProcessState::Failed;
                 self.managed.processes[index].process_id = None;
@@ -1948,6 +1962,7 @@ impl LocalCodePilot {
             self.notify(format!("{process_name} interrompido"));
         }
         self.record_process_history(id);
+        self.record_usage(crate::telemetry::Event::ProjectStopped);
     }
 
     fn start_project(&mut self, project_path: &Path) {
@@ -4569,6 +4584,7 @@ impl LocalCodePilot {
         if start_install && let Some(update) = available_update {
             self.request_update_install(&update, ui.ctx().clone());
         }
+        self.telemetry_settings(ui);
         // The languages moved to Ambiente (T037.05).
         ui.add_space(24.0);
         ui.heading("Logs e histórico");
@@ -4710,6 +4726,7 @@ impl eframe::App for LocalCodePilot {
         self.poll_engine_start(ctx);
         self.poll_languages(ctx);
         self.poll_database_jobs(ctx);
+        self.poll_telemetry();
         self.persist_workspace_state(false);
     }
 
