@@ -3,12 +3,17 @@
 //! release builds have none, so nothing here shows or runs for them (founder, 2026-12-10).
 
 use super::*;
-use crate::telemetry::{Event, Outcome, UpdateFailureCategory};
+use crate::telemetry::{DeletionResult, Event, Outcome, UpdateFailureCategory};
 use ring::rand::SystemRandom;
 
-const EXPLANATION: &str = "Ajude a melhorar o LocalCodePilot compartilhando estatísticas básicas de uso, como versão, sistema operacional e funcionalidades utilizadas. Não coletamos seu código, projetos, credenciais ou conteúdo dos arquivos.";
-const DATA_COLLECTED: &str = "Quando ativado, o app registra eventos de abertura, atualização e uso de funções selecionadas, com versão do app, sistema operacional e horário. Não inclui nomes de projetos, caminhos, comandos, logs ou conteúdo dos arquivos.";
-const TURNING_OFF: &str = "Desativar interrompe a coleta e descarta os eventos pendentes. A exclusão de dados já enviados será uma ação separada quando o serviço de coleta estiver disponível.";
+const EXPLANATION: &str = "Se você ativar, o LocalCodePilot enviará estatísticas básicas de uso, como versão, sistema operacional e funcionalidades utilizadas. Não enviamos seu código, nomes de projetos, caminhos, comandos, logs, credenciais nem conteúdo dos arquivos. Você pode desativar a qualquer momento.";
+const DATA_COLLECTED: &str = "Quando ativado, o app envia eventos de abertura, atualização, falha de atualização e início ou parada de projetos. Cada evento inclui a versão do app, o sistema operacional, o horário e um identificador aleatório desta instalação. O serviço registra também o horário de recebimento.";
+const TURNING_OFF: &str = "Desativar interrompe a coleta e descarta os eventos pendentes. Para apagar os dados desta instalação que o serviço já recebeu, use Excluir dados enviados.";
+const DELETE_ACTION: &str = "Excluir dados enviados";
+const DELETE_CONSEQUENCE: &str = "Excluir os dados enviados por esta instalação? A coleta continuará desativada até você ativá-la novamente. Esta ação não pode ser desfeita.";
+const DELETED: &str = "Dados desta instalação excluídos do serviço.";
+const DELETE_FAILED: &str =
+    "Não foi possível confirmar a exclusão. Seus dados podem continuar no serviço. Tente de novo.";
 
 impl LocalCodePilot {
     pub(super) fn telemetry_settings(&mut self, ui: &mut egui::Ui) {
@@ -60,7 +65,21 @@ impl LocalCodePilot {
                                 .monospace()
                                 .size(theme::TEXT_DETAIL),
                         );
-                        reset = ui.button("Redefinir identificador").clicked();
+                        ui.horizontal_wrapped(|ui| {
+                            let idle = !self.telemetry.deleting();
+                            reset = ui
+                                .add_enabled(idle, egui::Button::new("Redefinir identificador"))
+                                .clicked();
+                            if ui
+                                .add_enabled(idle, egui::Button::new(DELETE_ACTION))
+                                .clicked()
+                            {
+                                self.confirm_telemetry_deletion = true;
+                            }
+                            if !idle {
+                                ui.spinner();
+                            }
+                        });
                     }
                     None => {
                         ui.label(
@@ -87,6 +106,32 @@ impl LocalCodePilot {
         }
     }
 
+    /// Asks before deleting what this installation sent; the result comes in a notification
+    /// (a live region), only after the service answers.
+    pub(super) fn show_telemetry_deletion_confirmation(&mut self, root_ui: &mut egui::Ui) {
+        if !self.confirm_telemetry_deletion {
+            return;
+        }
+        let choice = components::Confirmation {
+            id: "telemetry-deletion",
+            title: "Excluir dados enviados?",
+            consequence: DELETE_CONSEQUENCE,
+            confirm: DELETE_ACTION,
+            destructive: true,
+        }
+        .show(root_ui.ctx(), |_| {});
+        match choice {
+            Some(components::Choice::Confirm) => {
+                self.confirm_telemetry_deletion = false;
+                if let Err(error) = self.telemetry.request_deletion() {
+                    self.notify(format!("Não foi possível excluir: {error}"));
+                }
+            }
+            Some(components::Choice::Cancel) => self.confirm_telemetry_deletion = false,
+            None => {}
+        }
+    }
+
     /// Queues a usage event; does nothing unless the person turned the option on.
     pub(super) fn record_usage(&mut self, event: Event) {
         self.telemetry.record(event, &SystemRandom::new());
@@ -109,6 +154,15 @@ impl LocalCodePilot {
             Some(_) => {}
         }
         self.telemetry.tick(Instant::now());
+        match self.telemetry.take_deletion_result() {
+            Some(DeletionResult::Deleted) => self.notify_important(DELETED),
+            Some(DeletionResult::Failed) => self.notify_important(DELETE_FAILED),
+            None => {}
+        }
+        if self.telemetry.deleting() {
+            self.repaint
+                .request_repaint_after(Duration::from_millis(100));
+        }
     }
 }
 

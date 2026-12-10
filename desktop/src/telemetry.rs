@@ -10,8 +10,10 @@
 //!
 //! The installation is identified by a random UUID created only when the option is turned
 //! on (never derived from hardware or personal data). A second random secret, kept in the
-//! app's credential store, will let this installation ask the collection service to delete
-//! its own data (phase 2) without any administrative credential in the app.
+//! app's credential store, never leaves the computer: each batch carries its SHA-256
+//! (`installation_key`), which the service registers with the first batch, and a deletion
+//! request proves the secret itself (T044). Knowing the UUID is not enough to send events as
+//! this installation or to delete its data, and the app holds no administrative credential.
 
 use std::{
     collections::VecDeque,
@@ -21,7 +23,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use ring::rand::SecureRandom;
+use ring::{digest, rand::SecureRandom};
 use serde::{Deserialize, Serialize};
 
 /// Version of the event contract shared with the collection service.
@@ -130,11 +132,51 @@ pub struct Record {
     pub category: Option<&'static str>,
 }
 
-/// The request body: a batch of records.
+/// The request body: a batch of records, with the installation key.
 #[derive(Debug, Serialize)]
 struct Batch<'a> {
     schema_version: u32,
+    installation_key: &'a str,
     events: &'a [Record],
+}
+
+/// The body of a deletion request: the identifier and the secret that proves it.
+#[derive(Debug, Serialize)]
+struct DeletionRequest<'a> {
+    installation_id: &'a str,
+    secret: &'a str,
+}
+
+/// SHA-256 of the secret, in lowercase hex: what the service keeps instead of the secret.
+fn installation_key(secret: &str) -> String {
+    digest::digest(&digest::SHA256, secret.as_bytes())
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// The deletion address next to the collection one: `.../eventos` -> `.../exclusao`.
+fn deletion_endpoint(endpoint: &str) -> Option<String> {
+    endpoint
+        .strip_suffix("/eventos")
+        .map(|base| format!("{base}/exclusao"))
+}
+
+/// How a deletion request ended, for the screen to tell the person.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeletionResult {
+    /// The service confirmed that no data of this installation remains.
+    Deleted,
+    /// No confirmation: the data may still be there. The identifier is kept to try again.
+    Failed,
+}
+
+enum Deletion {
+    /// Waiting for the batch already on its way, so nothing reaches the service after the
+    /// deletion.
+    Waiting,
+    Sending(Receiver<Result<(), String>>),
 }
 
 fn current_os() -> &'static str {
@@ -177,6 +219,8 @@ fn random_secret(random: &dyn SecureRandom) -> Result<String, String> {
 /// Where the deletion secret lives. The app uses its credential store; tests use memory.
 pub trait SecretStore {
     fn replace(&mut self, secret: &str) -> Result<(), String>;
+    fn read(&self) -> Result<Option<String>, String>;
+    fn remove(&mut self) -> Result<(), String>;
 }
 
 /// The app's credential store (Windows Credential Manager; a user-only file elsewhere).
@@ -186,6 +230,14 @@ impl SecretStore for CredentialStore {
     fn replace(&mut self, secret: &str) -> Result<(), String> {
         localcodepilot_platform::credentials::delete(SECRET_TARGET)?;
         localcodepilot_platform::credentials::save_new(SECRET_TARGET, "telemetria", secret)
+    }
+
+    fn read(&self) -> Result<Option<String>, String> {
+        localcodepilot_platform::credentials::read(SECRET_TARGET)
+    }
+
+    fn remove(&mut self) -> Result<(), String> {
+        localcodepilot_platform::credentials::delete(SECRET_TARGET)
     }
 }
 
@@ -233,6 +285,8 @@ pub struct Telemetry {
     config_directory: Option<PathBuf>,
     settings: Settings,
     secrets: Box<dyn SecretStore>,
+    /// SHA-256 of the secret, read from the credential store on the first batch.
+    key: Option<String>,
     queue: VecDeque<Record>,
     /// Bumped when the option is turned off or the identifier is reset: results of
     /// requests made before are ignored and their events never come back.
@@ -242,6 +296,8 @@ pub struct Telemetry {
     next_send: Instant,
     timeout: Duration,
     interval: Duration,
+    deletion: Option<Deletion>,
+    deletion_result: Option<DeletionResult>,
 }
 
 impl Telemetry {
@@ -271,6 +327,7 @@ impl Telemetry {
             config_directory,
             settings,
             secrets,
+            key: None,
             queue: VecDeque::new(),
             generation: 0,
             in_flight: None,
@@ -278,6 +335,8 @@ impl Telemetry {
             next_send: now + FIRST_SEND_DELAY,
             timeout: REQUEST_TIMEOUT,
             interval: SEND_INTERVAL,
+            deletion: None,
+            deletion_result: None,
         }
     }
 
@@ -304,6 +363,11 @@ impl Telemetry {
         self.settings.installation_id.as_deref()
     }
 
+    /// Whether a deletion request is waiting or on its way.
+    pub fn deleting(&self) -> bool {
+        self.deletion.is_some()
+    }
+
     #[cfg(test)]
     pub fn pending(&self) -> usize {
         self.queue.len()
@@ -314,10 +378,14 @@ impl Telemetry {
         if !self.available() {
             return Err("esta versão não tem um serviço de coleta".into());
         }
+        if self.deleting() {
+            return Err("a exclusão dos dados enviados ainda está em andamento".into());
+        }
         let mut settings = self.settings.clone();
         if settings.installation_id.is_none() {
             let id = random_uuid(random)?;
             self.secrets.replace(&random_secret(random)?)?;
+            self.key = None;
             settings.installation_id = Some(id);
         }
         settings.schema_version = SCHEMA_VERSION;
@@ -339,13 +407,100 @@ impl Telemetry {
 
     /// A new identifier and secret for this installation; events of the old one are dropped.
     pub fn reset_identifier(&mut self, random: &dyn SecureRandom) -> Result<(), String> {
+        if self.deleting() {
+            return Err("a exclusão dos dados enviados ainda está em andamento".into());
+        }
         self.queue.clear();
         self.generation += 1;
         self.attempts = 0;
         let mut settings = self.settings.clone();
         settings.installation_id = Some(random_uuid(random)?);
         self.secrets.replace(&random_secret(random)?)?;
+        self.key = None;
         self.persist(settings)
+    }
+
+    /// Asks the service to delete what this installation sent. Collection is turned off at
+    /// once; the request leaves after the batch already on its way, from the frame loop.
+    /// The result comes from [`Self::take_deletion_result`].
+    pub fn request_deletion(&mut self) -> Result<(), String> {
+        if !self.available() || self.installation_id().is_none() {
+            return Err("esta instalação não tem dados enviados".into());
+        }
+        if self.deleting() {
+            return Ok(());
+        }
+        self.disable()?;
+        self.deletion_result = None;
+        self.deletion = Some(Deletion::Waiting);
+        Ok(())
+    }
+
+    /// The result of a finished deletion request, once.
+    pub fn take_deletion_result(&mut self) -> Option<DeletionResult> {
+        self.deletion_result.take()
+    }
+
+    /// Advances a deletion request. Returns whether it is still going.
+    fn advance_deletion(&mut self) -> bool {
+        match &self.deletion {
+            None => false,
+            Some(Deletion::Waiting) => {
+                if self.in_flight.is_some() {
+                    return true;
+                }
+                let request = self
+                    .endpoint
+                    .as_deref()
+                    .and_then(deletion_endpoint)
+                    .zip(self.installation_id().map(str::to_owned))
+                    .zip(self.secrets.read().ok().flatten());
+                let Some(((address, installation_id), secret)) = request else {
+                    // Without the secret there is no proof to give the service.
+                    self.finish_deletion(false);
+                    return false;
+                };
+                let Ok(body) = serde_json::to_vec(&DeletionRequest {
+                    installation_id: &installation_id,
+                    secret: &secret,
+                }) else {
+                    self.finish_deletion(false);
+                    return false;
+                };
+                let (sender, receiver) = mpsc::channel();
+                let timeout = self.timeout;
+                thread::spawn(move || {
+                    let _ = sender.send(send(&address, &body, timeout));
+                });
+                self.deletion = Some(Deletion::Sending(receiver));
+                true
+            }
+            Some(Deletion::Sending(receiver)) => match receiver.try_recv() {
+                Err(TryRecvError::Empty) => true,
+                result => {
+                    self.finish_deletion(matches!(result, Ok(Ok(()))));
+                    false
+                }
+            },
+        }
+    }
+
+    /// On confirmation, the identifier and the secret are forgotten: turning the option on
+    /// again makes a new installation, unrelated to the deleted one. On failure both stay,
+    /// so the person can try again.
+    fn finish_deletion(&mut self, confirmed: bool) {
+        self.deletion = None;
+        self.deletion_result = Some(if confirmed {
+            let mut settings = self.settings.clone();
+            settings.installation_id = None;
+            settings.enabled = false;
+            let _ = self.secrets.remove();
+            self.key = None;
+            let _ = self.persist(settings);
+            DeletionResult::Deleted
+        } else {
+            DeletionResult::Failed
+        });
     }
 
     fn persist(&mut self, settings: Settings) -> Result<(), String> {
@@ -443,15 +598,34 @@ impl Telemetry {
                 }
             }
         }
-        if !self.enabled() || self.queue.is_empty() || now < self.next_send {
+        if self.advance_deletion()
+            || !self.enabled()
+            || self.queue.is_empty()
+            || now < self.next_send
+        {
             return;
         }
         let Some(endpoint) = self.endpoint.clone() else {
             return;
         };
+        if self.key.is_none() {
+            self.key = self
+                .secrets
+                .read()
+                .ok()
+                .flatten()
+                .map(|secret| installation_key(&secret));
+        }
+        let Some(key) = self.key.clone() else {
+            // The secret is gone from the credential store: the service would refuse the
+            // batch, so it is not sent. Resetting the identifier makes a new secret.
+            self.queue.clear();
+            return;
+        };
         let batch = self.take_batch();
         let Ok(body) = serde_json::to_vec(&Batch {
             schema_version: SCHEMA_VERSION,
+            installation_key: &key,
             events: &batch,
         }) else {
             return;
@@ -540,11 +714,25 @@ pub fn validate_batch(body: &[u8], now_seconds: u64) -> Result<(), String> {
     let value: serde_json::Value =
         serde_json::from_slice(body).map_err(|_| "o lote não é JSON".to_owned())?;
     let object = value.as_object().ok_or("o lote não é um objeto")?;
-    if object
-        .keys()
-        .any(|key| key != "schema_version" && key != "events")
-    {
+    if object.keys().any(|key| {
+        !matches!(
+            key.as_str(),
+            "schema_version" | "installation_key" | "events"
+        )
+    }) {
         return Err("campo desconhecido no lote".into());
+    }
+    if !object
+        .get("installation_key")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|key| {
+            key.len() == 64
+                && key
+                    .chars()
+                    .all(|character| matches!(character, '0'..='9' | 'a'..='f'))
+        })
+    {
+        return Err("chave da instalação inválida".into());
     }
     if object
         .get("schema_version")
@@ -634,7 +822,7 @@ pub fn validate_batch(body: &[u8], now_seconds: u64) -> Result<(), String> {
     Ok(())
 }
 
-/// One POST of a batch. Any answer other than 2xx, a timeout or no connection is a failure.
+/// One POST (a batch or a deletion). Any answer other than 2xx, a timeout or no connection is a failure.
 fn send(endpoint: &str, body: &[u8], timeout: Duration) -> Result<(), String> {
     let config = ureq::Agent::config_builder()
         .timeout_global(Some(timeout))
@@ -669,7 +857,18 @@ mod tests {
             *self.0.borrow_mut() = Some(secret.to_owned());
             Ok(())
         }
+
+        fn read(&self) -> Result<Option<String>, String> {
+            Ok(self.0.borrow().clone())
+        }
+
+        fn remove(&mut self) -> Result<(), String> {
+            *self.0.borrow_mut() = None;
+            Ok(())
+        }
     }
+
+    const TEST_KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
     fn folder(label: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!(
@@ -905,6 +1104,7 @@ mod tests {
         let batch = telemetry.take_batch();
         let body = serde_json::to_vec(&Batch {
             schema_version: SCHEMA_VERSION,
+            installation_key: TEST_KEY,
             events: &batch,
         })
         .unwrap();
@@ -969,6 +1169,20 @@ mod tests {
             (
                 "bad app version",
                 Box::new(|v| v["events"][0]["app_version"] = "versão da Ana".into()),
+            ),
+            (
+                "missing installation key",
+                Box::new(|v| {
+                    v.as_object_mut().unwrap().remove("installation_key");
+                }),
+            ),
+            (
+                "installation key is the secret's size but not hex",
+                Box::new(|v| v["installation_key"] = "z".repeat(64).into()),
+            ),
+            (
+                "uppercase installation key",
+                Box::new(|v| v["installation_key"] = TEST_KEY.to_uppercase().into()),
             ),
             (
                 "other contract version",
@@ -1108,6 +1322,7 @@ mod tests {
         assert_eq!(batch.len(), MAX_BATCH);
         let body = serde_json::to_vec(&Batch {
             schema_version: SCHEMA_VERSION,
+            installation_key: TEST_KEY,
             events: &batch,
         })
         .unwrap();
@@ -1133,5 +1348,259 @@ mod tests {
         next_run.record_start(&random);
         let names: Vec<_> = next_run.queue.iter().map(|record| record.event).collect();
         assert_eq!(names, ["app_started"]);
+    }
+
+    /// The body of the n-th request a receiver got, and its request line.
+    fn request(bodies: &Arc<Mutex<Vec<String>>>, index: usize) -> (String, serde_json::Value) {
+        let raw = bodies.lock().unwrap()[index].clone();
+        let (head, body) = raw.split_once("\r\n\r\n").unwrap();
+        (
+            head.lines().next().unwrap().to_owned(),
+            serde_json::from_str(body).unwrap(),
+        )
+    }
+
+    fn deletion_settle(telemetry: &mut Telemetry) -> Option<DeletionResult> {
+        for _ in 0..200 {
+            telemetry.tick(Instant::now());
+            if let Some(result) = telemetry.take_deletion_result() {
+                return Some(result);
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        None
+    }
+
+    #[test]
+    fn each_batch_carries_the_hash_of_the_secret_never_the_secret() {
+        let dir = folder("key");
+        let secrets = MemorySecrets::default();
+        let random = SystemRandom::new();
+        let (endpoint, bodies) = receiver(204);
+        let mut telemetry = telemetry(Some(&endpoint), &dir, &secrets);
+        telemetry.enable(&random).unwrap();
+        telemetry.record(Event::AppStarted, &random);
+        settle(&mut telemetry);
+
+        let secret = secrets.0.borrow().clone().unwrap();
+        let (line, batch) = request(&bodies, 0);
+        assert!(line.starts_with("POST /eventos "), "{line}");
+        assert_eq!(batch["installation_key"], installation_key(&secret));
+        assert_eq!(batch["installation_key"].as_str().unwrap().len(), 64);
+        assert!(!bodies.lock().unwrap()[0].contains(&secret));
+        // Known SHA-256 value, so the service (Web Crypto) and the app agree.
+        assert_eq!(
+            installation_key("abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
+    fn a_confirmed_deletion_turns_off_and_forgets_the_identifier_and_the_secret() {
+        let dir = folder("delete-ok");
+        let secrets = MemorySecrets::default();
+        let random = SystemRandom::new();
+        let (endpoint, bodies) = receiver(204);
+        let mut telemetry = telemetry(Some(&endpoint), &dir, &secrets);
+        telemetry.enable(&random).unwrap();
+        let id = telemetry.installation_id().unwrap().to_owned();
+        let secret = secrets.0.borrow().clone().unwrap();
+        telemetry.record(Event::AppStarted, &random);
+
+        telemetry.request_deletion().unwrap();
+        assert!(!telemetry.enabled(), "collection stops at once");
+        assert!(telemetry.deleting());
+        assert_eq!(telemetry.pending(), 0, "pending events are dropped");
+        assert!(
+            telemetry.enable(&random).is_err(),
+            "no turning on mid-deletion"
+        );
+        assert_eq!(
+            deletion_settle(&mut telemetry),
+            Some(DeletionResult::Deleted)
+        );
+
+        let requests = bodies.lock().unwrap().len();
+        assert_eq!(requests, 1, "only the deletion, no batch");
+        let (line, body) = request(&bodies, 0);
+        assert!(line.starts_with("POST /exclusao "), "{line}");
+        assert_eq!(
+            body,
+            serde_json::json!({ "installation_id": id, "secret": secret })
+        );
+        assert!(telemetry.installation_id().is_none());
+        assert!(secrets.0.borrow().is_none());
+        assert!(!telemetry.deleting());
+        let reloaded = telemetry_reloaded(&dir, &secrets, &endpoint);
+        assert!(!reloaded.enabled() && reloaded.installation_id().is_none());
+
+        telemetry.enable(&random).unwrap();
+        assert_ne!(
+            telemetry.installation_id(),
+            Some(id.as_str()),
+            "turning on again makes a new installation"
+        );
+    }
+
+    #[test]
+    fn a_refused_or_unanswered_deletion_keeps_the_identifier_to_try_again() {
+        for status in [403, 500] {
+            let dir = folder(&format!("delete-fail-{status}"));
+            let secrets = MemorySecrets::default();
+            let random = SystemRandom::new();
+            let (endpoint, _) = receiver(status);
+            let mut telemetry = telemetry(Some(&endpoint), &dir, &secrets);
+            telemetry.enable(&random).unwrap();
+            let id = telemetry.installation_id().unwrap().to_owned();
+            telemetry.request_deletion().unwrap();
+            assert_eq!(
+                deletion_settle(&mut telemetry),
+                Some(DeletionResult::Failed)
+            );
+            assert_eq!(telemetry.installation_id(), Some(id.as_str()));
+            assert!(secrets.0.borrow().is_some());
+            assert!(!telemetry.enabled(), "it stays off");
+        }
+
+        let dir = folder("delete-unreachable");
+        let secrets = MemorySecrets::default();
+        let random = SystemRandom::new();
+        let mut telemetry = telemetry(Some("http://127.0.0.1:9/eventos"), &dir, &secrets);
+        telemetry.enable(&random).unwrap();
+        telemetry.request_deletion().unwrap();
+        let started = Instant::now();
+        telemetry.tick(Instant::now());
+        assert!(
+            started.elapsed() < Duration::from_millis(100),
+            "never blocks"
+        );
+        assert_eq!(
+            deletion_settle(&mut telemetry),
+            Some(DeletionResult::Failed)
+        );
+        assert!(telemetry.installation_id().is_some());
+
+        let secrets = MemorySecrets::default();
+        let mut lost = telemetry_reloaded(
+            &folder("delete-no-secret"),
+            &secrets,
+            "http://127.0.0.1:9/eventos",
+        );
+        lost.enable(&random).unwrap();
+        *secrets.0.borrow_mut() = None;
+        lost.request_deletion().unwrap();
+        assert_eq!(
+            deletion_settle(&mut lost),
+            Some(DeletionResult::Failed),
+            "without the secret there is no proof"
+        );
+    }
+
+    #[test]
+    fn the_deletion_leaves_only_after_the_batch_already_on_its_way() {
+        let dir = folder("delete-order");
+        let secrets = MemorySecrets::default();
+        let random = SystemRandom::new();
+        let (endpoint, bodies) = receiver(0);
+        let mut telemetry = telemetry(Some(&endpoint), &dir, &secrets);
+        telemetry.enable(&random).unwrap();
+        telemetry.record(Event::AppStarted, &random);
+        telemetry.tick(Instant::now());
+        assert!(telemetry.in_flight.is_some());
+
+        telemetry.request_deletion().unwrap();
+        telemetry.tick(Instant::now());
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(bodies.lock().unwrap().len(), 1, "the deletion waits");
+        // The hanging batch times out (400 ms in tests), then the deletion goes.
+        assert_eq!(
+            deletion_settle(&mut telemetry),
+            Some(DeletionResult::Failed)
+        );
+        // The receiver handles one connection at a time, so the second shows up later.
+        for _ in 0..100 {
+            if bodies.lock().unwrap().len() == 2 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(bodies.lock().unwrap().len(), 2);
+        assert!(request(&bodies, 0).0.starts_with("POST /eventos "));
+        assert!(request(&bodies, 1).0.starts_with("POST /exclusao "));
+    }
+
+    #[test]
+    fn without_an_identifier_there_is_nothing_to_delete() {
+        let dir = folder("delete-none");
+        let secrets = MemorySecrets::default();
+        let (endpoint, bodies) = receiver(204);
+        let mut never_on = telemetry(Some(&endpoint), &dir, &secrets);
+        assert!(never_on.request_deletion().is_err());
+        assert!(!never_on.deleting());
+        assert!(
+            telemetry_reloaded(&dir, &secrets, &endpoint)
+                .request_deletion()
+                .is_err()
+        );
+        assert!(telemetry(None, &dir, &secrets).request_deletion().is_err());
+        assert!(bodies.lock().unwrap().is_empty());
+    }
+
+    /// End to end against the collection service running locally (`npm run dev` in the
+    /// service repository). Run with
+    /// `LCP_TELEMETRY_E2E=http://127.0.0.1:8787/api/telemetria/eventos cargo test -- --ignored`.
+    #[test]
+    #[ignore = "needs the collection service running locally"]
+    fn end_to_end_with_the_local_collection_service() {
+        let endpoint = std::env::var("LCP_TELEMETRY_E2E").expect("LCP_TELEMETRY_E2E");
+        let dir = folder("e2e");
+        let secrets = MemorySecrets::default();
+        let random = SystemRandom::new();
+        let mut telemetry = telemetry(Some(&endpoint), &dir, &secrets);
+        telemetry.enable(&random).unwrap();
+        telemetry.record_start(&random);
+        telemetry.record(Event::ProjectStarted(Outcome::Success), &random);
+        telemetry.record(Event::ProjectStopped, &random);
+        telemetry.record(
+            Event::UpdateFailed(UpdateFailureCategory::Download),
+            &random,
+        );
+        settle(&mut telemetry);
+        assert_eq!(telemetry.attempts, 0, "the service accepted the batch");
+        assert_eq!(telemetry.pending(), 0);
+
+        // Same identifier, another secret: the service refuses the batch (403).
+        let id = telemetry.installation_id().unwrap().to_owned();
+        let real = secrets.0.borrow().clone();
+        *secrets.0.borrow_mut() = Some("f".repeat(64));
+        telemetry.key = None;
+        telemetry.enable(&random).unwrap();
+        telemetry.record(Event::AppStarted, &random);
+        telemetry.next_send = Instant::now();
+        settle(&mut telemetry);
+        assert_eq!(telemetry.attempts, 1, "a foreign key is refused");
+
+        // The wrong secret does not delete; the right one does.
+        telemetry.request_deletion().unwrap();
+        assert_eq!(
+            deletion_settle(&mut telemetry),
+            Some(DeletionResult::Failed)
+        );
+        assert_eq!(telemetry.installation_id(), Some(id.as_str()));
+        *secrets.0.borrow_mut() = real;
+        telemetry.request_deletion().unwrap();
+        assert_eq!(
+            deletion_settle(&mut telemetry),
+            Some(DeletionResult::Deleted)
+        );
+        assert!(telemetry.installation_id().is_none());
+
+        // Asking again for an installation the service no longer has is also confirmed.
+        let mut again =
+            telemetry_reloaded(&folder("e2e-again"), &MemorySecrets::default(), &endpoint);
+        again.enable(&random).unwrap();
+        again.request_deletion().unwrap();
+        assert_eq!(deletion_settle(&mut again), Some(DeletionResult::Deleted));
+        eprintln!("e2e ok: batch accepted, foreign key refused, deletion proved and idempotent");
     }
 }
