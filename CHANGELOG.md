@@ -18,6 +18,7 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ### Alterado
 
+- Dependências atualizadas (tokio-postgres, rustls, sha2, windows-sys, sysinfo). As conexões TLS com MySQL e MariaDB passam a usar o backend aws-lc-rs, recomendado pelo rustls, no lugar do ring.
 - A atualização pelo app deixa de ser chamada de experimental no README e na Ajuda: você escolhe quando atualizar, o app verifica o download antes de instalar e, se a nova versão não abrir, tenta voltar à anterior.
 - O README diz a data e o alcance da validação das linguagens: na auditoria de 2026-11-25, Node.js e sites HTML foram executados no Windows 11; as demais linhas têm testes automatizados e validações de versões anteriores.
 
