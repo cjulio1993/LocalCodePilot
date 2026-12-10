@@ -9,6 +9,7 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 ### Adicionado
 
 - Base da telemetria opcional (fase 1): consentimento, identificador aleatório de instalação, cinco eventos sem dados de projeto e envio em lotes com limites. **Nas versões publicadas ela fica oculta e inativa:** o executável não tem destino de coleta, a opção não aparece e nada é coletado nem enviado. Detalhes em `docs/DETALHES-TECNICOS.md`.
+- Telemetria opcional (fase 2, ainda oculta nas versões publicadas): cada lote leva só o SHA-256 do segredo da instalação, e **Excluir dados enviados**, com confirmação, pede ao serviço de coleta a exclusão dos dados desta instalação, avisando o sucesso só depois da confirmação do serviço.
 
 ### Corrigido
 

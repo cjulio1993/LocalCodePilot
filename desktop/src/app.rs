@@ -577,6 +577,7 @@ pub struct LocalCodePilot {
     command_draft: Option<command_ui::CommandDraft>,
     /// "Limpar histórico de logs?" is open.
     confirm_clear_history: bool,
+    confirm_telemetry_deletion: bool,
 }
 
 impl LocalCodePilot {
@@ -735,6 +736,7 @@ impl LocalCodePilot {
             languages: language_ui::LanguageState::default(),
             command_draft: None,
             confirm_clear_history: false,
+            confirm_telemetry_deletion: false,
         }
     }
 
@@ -4742,6 +4744,7 @@ impl eframe::App for LocalCodePilot {
         self.show_laravel_migration(ui);
         self.show_port_termination_confirmation(ui);
         self.show_clear_history_confirmation(ui);
+        self.show_telemetry_deletion_confirmation(ui);
         self.show_update_confirmation(ui);
         self.engine_start_confirmation(ui);
         self.migration_confirmation(ui);
