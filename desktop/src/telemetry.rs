@@ -386,6 +386,15 @@ impl Telemetry {
         else {
             return;
         };
+        // A clock that cannot give a plausible time makes no event, instead of a wrong one.
+        let Some(timestamp) = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .map(|elapsed| elapsed.as_secs())
+            .filter(|seconds| *seconds >= EARLIEST_TIMESTAMP)
+        else {
+            return;
+        };
         let (result, category) = match event {
             Event::ProjectStarted(outcome) => (Some(outcome.as_str()), None),
             Event::UpdateFailed(category) => (None, Some(category.as_str())),
@@ -401,10 +410,7 @@ impl Telemetry {
             event: event.name(),
             app_version: env!("CARGO_PKG_VERSION"),
             os: current_os(),
-            timestamp: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|elapsed| elapsed.as_secs())
-                .unwrap_or(0),
+            timestamp,
             result,
             category,
         });
@@ -450,6 +456,14 @@ impl Telemetry {
         }) else {
             return;
         };
+        // Defense in depth: what leaves the computer must pass the contract check; a batch
+        // that does not is dropped, never sent.
+        let now_seconds = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs());
+        if validate_batch(&body, now_seconds).is_err() {
+            return;
+        }
         let (sender, receiver) = mpsc::channel();
         let timeout = self.timeout;
         thread::spawn(move || {
@@ -479,6 +493,145 @@ impl Telemetry {
         }
         batch
     }
+}
+
+/// Earliest plausible event time (2026-01-01T00:00:00Z); anything before is a wrong clock.
+const EARLIEST_TIMESTAMP: u64 = 1_767_225_600;
+/// Latest plausible event time, relative to now: a clock ahead by more than a day is wrong.
+const MAX_CLOCK_AHEAD: u64 = 24 * 60 * 60;
+const EVENTS: [&str; 5] = [
+    "app_started",
+    "app_updated",
+    "update_failed",
+    "project_started",
+    "project_stopped",
+];
+const RECORD_FIELDS: [&str; 9] = [
+    "schema_version",
+    "event_id",
+    "installation_id",
+    "event",
+    "app_version",
+    "os",
+    "timestamp",
+    "result",
+    "category",
+];
+
+fn is_uuid_v4(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    value.len() == 36
+        && [8, 13, 18, 23].iter().all(|&index| bytes[index] == b'-')
+        && value.chars().enumerate().all(|(index, character)| {
+            [8, 13, 18, 23].contains(&index)
+                || character.is_ascii_hexdigit() && !character.is_ascii_uppercase()
+        })
+        && bytes[14] == b'4'
+        && matches!(bytes[19], b'8' | b'9' | b'a' | b'b')
+}
+
+/// The contract check of a request body (v1): only the known fields, events and values,
+/// identifiers in UUID form, a plausible time and the size limits. The collection service
+/// applies the same rules (phase 2); the app checks before sending.
+pub fn validate_batch(body: &[u8], now_seconds: u64) -> Result<(), String> {
+    if body.len() > MAX_BATCH_BYTES {
+        return Err("lote maior que o limite".into());
+    }
+    let value: serde_json::Value =
+        serde_json::from_slice(body).map_err(|_| "o lote não é JSON".to_owned())?;
+    let object = value.as_object().ok_or("o lote não é um objeto")?;
+    if object
+        .keys()
+        .any(|key| key != "schema_version" && key != "events")
+    {
+        return Err("campo desconhecido no lote".into());
+    }
+    if object
+        .get("schema_version")
+        .and_then(serde_json::Value::as_u64)
+        != Some(u64::from(SCHEMA_VERSION))
+    {
+        return Err("versão do contrato diferente".into());
+    }
+    let events = object
+        .get("events")
+        .and_then(serde_json::Value::as_array)
+        .ok_or("o lote não tem eventos")?;
+    if events.is_empty() || events.len() > MAX_BATCH {
+        return Err("quantidade de eventos fora do limite".into());
+    }
+    for event in events {
+        let record = event.as_object().ok_or("evento não é um objeto")?;
+        if let Some(key) = record
+            .keys()
+            .find(|key| !RECORD_FIELDS.contains(&key.as_str()))
+        {
+            return Err(format!("campo não permitido: {key}"));
+        }
+        let text = |name: &str| record.get(name).and_then(serde_json::Value::as_str);
+        if record
+            .get("schema_version")
+            .and_then(serde_json::Value::as_u64)
+            != Some(u64::from(SCHEMA_VERSION))
+        {
+            return Err("versão do contrato diferente no evento".into());
+        }
+        if !text("event_id").is_some_and(is_uuid_v4)
+            || !text("installation_id").is_some_and(is_uuid_v4)
+        {
+            return Err("identificador fora do formato UUID".into());
+        }
+        let name = text("event").ok_or("evento sem nome")?;
+        if !EVENTS.contains(&name) {
+            return Err(format!("evento desconhecido: {name}"));
+        }
+        if !text("os").is_some_and(|os| matches!(os, "windows" | "macos" | "linux")) {
+            return Err("sistema operacional fora da lista".into());
+        }
+        let version = text("app_version").ok_or("evento sem versão")?;
+        if version.is_empty() || version.len() > 32 || semver::Version::parse(version).is_err() {
+            return Err("versão do app inválida".into());
+        }
+        let timestamp = record
+            .get("timestamp")
+            .and_then(serde_json::Value::as_u64)
+            .ok_or("evento sem horário")?;
+        if timestamp < EARLIEST_TIMESTAMP || timestamp > now_seconds.saturating_add(MAX_CLOCK_AHEAD)
+        {
+            return Err("horário implausível".into());
+        }
+        let result = text("result");
+        let category = text("category");
+        match name {
+            "project_started"
+                if !result.is_some_and(|value| matches!(value, "success" | "failure")) =>
+            {
+                return Err("project_started precisa de result success ou failure".into());
+            }
+            "update_failed"
+                if !category.is_some_and(|value| {
+                    matches!(
+                        value,
+                        "no_connection"
+                            | "invalid_response"
+                            | "download"
+                            | "verification"
+                            | "local"
+                            | "installer"
+                    )
+                }) =>
+            {
+                return Err("update_failed precisa de uma categoria da lista".into());
+            }
+            _ => {}
+        }
+        if (result.is_some() && name != "project_started")
+            || (category.is_some() && name != "update_failed")
+        {
+            return Err("propriedade não permitida para este evento".into());
+        }
+    }
+    Ok(())
 }
 
 /// One POST of a batch. Any answer other than 2xx, a timeout or no connection is a failure.
@@ -733,6 +886,110 @@ mod tests {
                 "the user name never leaves the computer"
             );
         }
+    }
+
+    #[test]
+    fn the_contract_check_accepts_what_the_app_makes_and_rejects_everything_else() {
+        let dir = folder("contract-check");
+        let secrets = MemorySecrets::default();
+        let random = SystemRandom::new();
+        let (endpoint, _) = receiver(204);
+        let mut telemetry = telemetry(Some(&endpoint), &dir, &secrets);
+        telemetry.enable(&random).unwrap();
+        telemetry.record(Event::AppStarted, &random);
+        telemetry.record(Event::ProjectStarted(Outcome::Success), &random);
+        telemetry.record(
+            Event::UpdateFailed(UpdateFailureCategory::Download),
+            &random,
+        );
+        let batch = telemetry.take_batch();
+        let body = serde_json::to_vec(&Batch {
+            schema_version: SCHEMA_VERSION,
+            events: &batch,
+        })
+        .unwrap();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        assert_eq!(validate_batch(&body, now), Ok(()));
+
+        let valid: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let broken = |change: &dyn Fn(&mut serde_json::Value)| {
+            let mut value = valid.clone();
+            change(&mut value);
+            validate_batch(&serde_json::to_vec(&value).unwrap(), now)
+        };
+        type Change = Box<dyn Fn(&mut serde_json::Value)>;
+        let cases: Vec<(&str, Change)> = vec![
+            (
+                "unknown field (a path)",
+                Box::new(|v| v["events"][0]["path"] = "C:\\projetos\\loja".into()),
+            ),
+            (
+                "unknown top-level field",
+                Box::new(|v| v["user"] = "ana".into()),
+            ),
+            (
+                "unknown event",
+                Box::new(|v| v["events"][0]["event"] = "file_opened".into()),
+            ),
+            (
+                "os outside the list",
+                Box::new(|v| v["events"][0]["os"] = "DESKTOP-ANA".into()),
+            ),
+            (
+                "installation id not a UUID",
+                Box::new(|v| v["events"][0]["installation_id"] = "ana@example.com".into()),
+            ),
+            (
+                "event id not a UUID",
+                Box::new(|v| v["events"][0]["event_id"] = "1".into()),
+            ),
+            (
+                "timestamp zero",
+                Box::new(|v| v["events"][0]["timestamp"] = 0.into()),
+            ),
+            (
+                "timestamp far ahead",
+                Box::new(move |v| v["events"][0]["timestamp"] = (now + 3 * 86_400).into()),
+            ),
+            (
+                "free-text result",
+                Box::new(|v| v["events"][1]["result"] = "erro: senha inválida".into()),
+            ),
+            (
+                "result on another event",
+                Box::new(|v| v["events"][0]["result"] = "success".into()),
+            ),
+            (
+                "category outside the list",
+                Box::new(|v| v["events"][2]["category"] = "panic at main.rs:10".into()),
+            ),
+            (
+                "bad app version",
+                Box::new(|v| v["events"][0]["app_version"] = "versão da Ana".into()),
+            ),
+            (
+                "other contract version",
+                Box::new(|v| v["schema_version"] = 2.into()),
+            ),
+            (
+                "too many events",
+                Box::new(|v| {
+                    let first = v["events"][0].clone();
+                    v["events"] = serde_json::Value::Array(vec![first; MAX_BATCH + 1]);
+                }),
+            ),
+        ];
+        for (name, change) in &cases {
+            assert!(broken(change.as_ref()).is_err(), "accepted: {name}");
+        }
+        assert!(
+            validate_batch(&vec![b' '; MAX_BATCH_BYTES + 1], now).is_err(),
+            "oversized body"
+        );
+        assert!(validate_batch(b"not json", now).is_err());
     }
 
     #[test]
