@@ -6,6 +6,10 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ## [Não publicado]
 
+### Adicionado
+
+- Base da telemetria opcional (fase 1): consentimento, identificador aleatório de instalação, cinco eventos sem dados de projeto e envio em lotes com limites. **Nas versões publicadas ela fica oculta e inativa:** o executável não tem destino de coleta, a opção não aparece e nada é coletado nem enviado. Detalhes em `docs/DETALHES-TECNICOS.md`.
+
 ### Corrigido
 
 - A cópia das configurações que o atualizador faz antes de instalar deixou de incluir as cópias de recuperação da gravação segura (`.bak`, `.tmp`, `.ilegivel-…`, `.versao-…`). Quando a versão nova não abre e as configurações voltam, cada arquivo é restaurado pela mesma gravação segura: o arquivo atual vira `.bak`, nada é gravado sobre um arquivo ilegível guardado, e uma cópia JSON inválida não substitui o arquivo atual.
