@@ -120,6 +120,8 @@ O LocalCodePilot lê o banco de dados do projeto no `.env` (`DB_CONNECTION`, `DB
 
 **Correções.** Quando for seguro, o cartão oferece uma saída, sempre com confirmação e com um novo teste do login antes de iniciar: **Usar outra porta** (muda só `DB_PORT` e guarda uma cópia do `.env` na pasta do LocalCodePilot, fora do projeto), **Corrigir conexão** (só no servidor do LocalCodePilot) ou **Criar banco novo** (os dados anteriores ficam guardados). **Detalhes técnicos** mostra onde está a configuração, o endereço testado, o usuário, o banco e o resultado; a senha nunca aparece.
 
+**PostgreSQL sem senha.** Se `DB_PASSWORD` estiver vazio num projeto que usa PostgreSQL gerenciado pelo LocalCodePilot, o app pede confirmação para criar uma senha e gravá-la no arquivo do projeto. Guarda uma cópia da configuração fora do projeto e testa o login antes de iniciar. Se não puder alterar o arquivo com segurança, informa o motivo. A senha não aparece na interface nem nos logs. O PostgreSQL não aceita senha vazia; MySQL e MariaDB continuam aceitando.
+
 Mais detalhes em [docs/DATABASES.md](docs/DATABASES.md).
 
 ### Limitações desta alpha
@@ -257,6 +259,8 @@ LocalCodePilot reads the project's database settings from `.env` (`DB_CONNECTION
 **Alterar dados de conexão** (change connection data). In the project page's **Banco de dados** (database) section, it fixes the database name, the user, and the password in the project's file (`.env`, `.env.local`, or `wp-config.php`) when the edit is safe. The app confirms the keys, keeps a protected copy outside the project, and tests the connection again; **Desfazer a alteração** (undo the change) puts the previous settings back if the file has not changed since. The current password is never shown, and it is not changed when the new password is left empty; writing a password is blocked when the file is tracked by Git. Values that come from a variable or cannot be changed safely are left for manual editing.
 
 **Fixes.** When it is safe, the card offers a way out, always with a confirmation and a new login test before starting: **Usar outra porta** (use another port: changes only `DB_PORT` and keeps a copy of `.env` in the LocalCodePilot folder, outside the project), **Corrigir conexão** (fix connection: only on LocalCodePilot's own server) or **Criar banco novo** (create a new database: the previous data is kept). **Detalhes técnicos** shows where the settings are, the address tested, the user, the database and the result; the password never appears.
+
+**PostgreSQL without a password.** If `DB_PASSWORD` is empty in a project that uses a PostgreSQL managed by LocalCodePilot, the app asks for confirmation to create a password and write it in the project's file. It keeps a copy of the settings outside the project and tests the login before starting. If it cannot change the file safely, it says why. The password never appears in the interface or in the logs. PostgreSQL does not accept an empty password; MySQL and MariaDB still do.
 
 More in [docs/DATABASES.md](docs/DATABASES.md).
 
