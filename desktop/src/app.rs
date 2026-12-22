@@ -1675,6 +1675,59 @@ fn technology_color(technology: TechnologyKind) -> Color32 {
 }
 
 #[cfg(test)]
+mod port_check_tests {
+    use super::{PortCheck, PortListener, check_project_port};
+
+    #[test]
+    fn the_project_listening_on_its_port_is_recognised_off_the_interface() {
+        let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = super::Port::new(socket.local_addr().unwrap().port()).unwrap();
+        let PortCheck {
+            port: checked,
+            listener,
+            verified,
+        } = std::thread::spawn(move || check_project_port(port, None, std::process::id()))
+            .join()
+            .unwrap();
+        assert_eq!(checked, port);
+        assert!(matches!(listener, PortListener::Project(_)), "{listener:?}");
+        // Where the system names the owner, it is confirmed with its start time.
+        if let PortListener::Project(Some(process_id)) = listener {
+            assert_eq!(
+                verified.map(|verified| verified.process_id),
+                Some(process_id)
+            );
+        }
+        drop(socket);
+    }
+
+    #[test]
+    fn a_free_port_has_no_listener() {
+        let port = {
+            let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            socket.local_addr().unwrap().port()
+        };
+        let check = check_project_port(super::Port::new(port).unwrap(), None, std::process::id());
+        assert_eq!(check.listener, PortListener::None);
+        assert_eq!(check.verified, None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn another_program_on_the_port_is_not_taken_for_the_project() {
+        let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = super::Port::new(socket.local_addr().unwrap().port()).unwrap();
+        // A project process that is not this test, nor one of its ancestors.
+        let check = check_project_port(port, None, u32::MAX - 1);
+        match check.listener {
+            PortListener::Foreign(owner) => assert_eq!(owner.process_id, std::process::id()),
+            other => panic!("{other:?}"),
+        }
+        drop(socket);
+    }
+}
+
+#[cfg(test)]
 mod output_tests {
     #[test]
     fn output_lines_keep_utf8_and_do_not_stop_at_other_encodings() {

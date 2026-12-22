@@ -591,6 +591,98 @@ pub(super) fn still_verified(
     })
 }
 
+/// Who listens on a project's reserved port, as read by [`check_project_port`].
+#[derive(Debug)]
+pub(super) struct PortCheck {
+    pub(super) port: Port,
+    pub(super) listener: PortListener,
+    /// The confirmed listener when `listener` is the project, with its start time; otherwise
+    /// the one the check started from.
+    pub(super) verified: Option<VerifiedListener>,
+}
+
+/// Reads the port table and the process tree: slow enough (the whole process table is read)
+/// to stay off the interface thread. Only values go in, so it runs on any thread.
+pub(super) fn check_project_port(
+    port: Port,
+    verified: Option<VerifiedListener>,
+    project_process: u32,
+) -> PortCheck {
+    // The port only counts when this process (or a child) listens on it; otherwise the app
+    // would mark the project as running and check another program's site.
+    let listeners = listener_process_ids(port);
+    let belongs = |process_id: &u32| {
+        still_verified(verified, *process_id, process_started_at)
+            || process_descends_from(*process_id, project_process)
+    };
+    let own_listener = listeners
+        .iter()
+        .copied()
+        .find(|process_id| belongs(process_id));
+    // Windows lets a server on 0.0.0.0 share the port with another program on 127.0.0.1,
+    // and the browser and the check then reach that other program: a port conflict, not
+    // the project's site. Listeners of the project itself on IPv4 and IPv6 are not a
+    // conflict.
+    let foreign_listener = listeners
+        .iter()
+        .copied()
+        .find(|process_id| !belongs(process_id));
+    let availability = match (own_listener, foreign_listener) {
+        (Some(_), Some(process_id)) => PortAvailability::Occupied {
+            owner: Some(PortOwner {
+                process_id,
+                process_name: process_name(process_id),
+            }),
+        },
+        (Some(process_id), None) => PortAvailability::Occupied {
+            owner: Some(PortOwner {
+                process_id,
+                process_name: None,
+            }),
+        },
+        (None, _) => inspect_tcp_port(port),
+    };
+    let listener = port_listener(
+        availability,
+        verified,
+        project_process,
+        process_descends_from,
+        process_started_at,
+    );
+    let verified = match &listener {
+        PortListener::Project(process_id) => process_id.map(|process_id| VerifiedListener {
+            process_id,
+            started_at: process_started_at(process_id),
+        }),
+        _ => verified,
+    };
+    PortCheck {
+        port,
+        listener,
+        verified,
+    }
+}
+
+/// Starts [`check_project_port`] in the background; the answer wakes the interface. A process
+/// has at most one check running: the next one is scheduled after this answer is read.
+pub(super) fn schedule_port_check(
+    running: &mut RunningProcess,
+    port: Port,
+    now: Instant,
+    repaint: &egui::Context,
+) {
+    running.last_health_check = now;
+    let verified = running.verified_listener;
+    let project_process = running.child.id();
+    let (sender, receiver) = mpsc::channel();
+    running.port_check = Some(receiver);
+    let repaint = repaint.clone();
+    std::thread::spawn(move || {
+        let _ = sender.send(check_project_port(port, verified, project_process));
+        repaint.request_repaint();
+    });
+}
+
 pub(super) fn port_listener(
     availability: PortAvailability,
     verified: Option<VerifiedListener>,

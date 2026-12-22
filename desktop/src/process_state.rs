@@ -131,6 +131,8 @@ pub(super) struct RunningProcess {
     /// do not print their address or were not started on a known port.
     pub(super) listener_probe: Option<Receiver<Vec<Port>>>,
     pub(super) last_listener_probe: Option<Instant>,
+    /// Who listens on the reserved port, read away from the interface (T047).
+    pub(super) port_check: Option<Receiver<PortCheck>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
