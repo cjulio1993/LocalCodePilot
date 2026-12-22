@@ -192,12 +192,11 @@ fn read_output(
 }
 
 //
-/// A check waiting for its result is read soon; a project that is starting is checked at its
-/// start interval; otherwise once a second is enough for the 2, 3 and 10 second checks.
-pub(super) fn process_poll_delay(pending_result: bool, starting: bool) -> Duration {
-    if pending_result {
-        PENDING_RESULT_POLL_INTERVAL
-    } else if starting {
+/// A project that is starting is checked at its start interval; otherwise once a second is
+/// enough for the 2, 3 and 10 second checks. Output, exits and the answers of background checks
+/// wake the interface by themselves.
+pub(super) fn process_poll_delay(starting: bool) -> Duration {
+    if starting {
         PROCESS_START_CHECK_INTERVAL
     } else {
         RUNNING_POLL_INTERVAL
@@ -274,7 +273,12 @@ pub(super) fn terminate_process(child: &mut Child) {
     let _ = child.wait();
 }
 
-pub(super) fn schedule_http_health_check(running: &mut RunningProcess, url: String, now: Instant) {
+pub(super) fn schedule_http_health_check(
+    running: &mut RunningProcess,
+    url: String,
+    now: Instant,
+    repaint: &egui::Context,
+) {
     if running.http_health_receiver.is_some() {
         return;
     }
@@ -294,8 +298,11 @@ pub(super) fn schedule_http_health_check(running: &mut RunningProcess, url: Stri
     running.last_http_health_check = Some(now);
     let (sender, receiver) = mpsc::channel();
     running.http_health_receiver = Some(receiver);
+    let repaint = repaint.clone();
     std::thread::spawn(move || {
         let _ = sender.send(probe_http_health(url));
+        // The badge shows the answer as soon as it arrives.
+        repaint.request_repaint();
     });
 }
 
@@ -412,7 +419,11 @@ pub(super) fn process_matches_search(
 
 /// Collects the answer of a listener probe, or starts one every few seconds. Prefers the port
 /// of an address the process printed, and skips debugger ports that are not the site.
-pub(super) fn probe_listening_port(running: &mut RunningProcess, now: Instant) -> Option<Port> {
+pub(super) fn probe_listening_port(
+    running: &mut RunningProcess,
+    now: Instant,
+    repaint: &egui::Context,
+) -> Option<Port> {
     if let Some(receiver) = &running.listener_probe {
         match receiver.try_recv() {
             Ok(ports) => {
@@ -433,6 +444,7 @@ pub(super) fn probe_listening_port(running: &mut RunningProcess, now: Instant) -
     let root = running.child.id();
     let (sender, receiver) = mpsc::channel();
     running.listener_probe = Some(receiver);
+    let repaint = repaint.clone();
     std::thread::spawn(move || {
         // Only ports that answer like a web server: tools such as the Gradle daemon listen
         // on ports of their own before the site is up.
@@ -441,6 +453,7 @@ pub(super) fn probe_listening_port(running: &mut RunningProcess, now: Instant) -
             .filter(|port| answers_http(*port))
             .collect::<Vec<_>>();
         let _ = sender.send(ports);
+        repaint.request_repaint();
     });
     None
 }

@@ -146,8 +146,6 @@ const HTTP_HEALTH_CHECK_TIMEOUT: Duration = Duration::from_secs(3);
 /// While projects run with nothing new, the interface looks at them this often. It must stay
 /// shorter than the checks above, which only run when the interface looks.
 const RUNNING_POLL_INTERVAL: Duration = Duration::from_secs(1);
-/// A port probe or HTTP check running in the background is read this often until it answers.
-const PENDING_RESULT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const INSTALLATION_STEP_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1734,26 +1732,14 @@ mod output_tests {
     fn running_processes_are_not_redrawn_every_100_ms_without_a_reason() {
         use super::process_poll_delay;
         // Nothing new: once a second, still before the 2, 3 and 10 second checks.
-        assert_eq!(
-            process_poll_delay(false, false),
-            super::RUNNING_POLL_INTERVAL
-        );
+        assert_eq!(process_poll_delay(false), super::RUNNING_POLL_INTERVAL);
         assert!(super::RUNNING_POLL_INTERVAL < super::PROCESS_HEALTH_CHECK_INTERVAL);
         assert!(super::RUNNING_POLL_INTERVAL < super::LISTENER_PROBE_INTERVAL);
         assert!(super::RUNNING_POLL_INTERVAL < super::HTTP_HEALTH_CHECK_INTERVAL);
         // Starting: the start check keeps its interval.
         assert_eq!(
-            process_poll_delay(false, true),
+            process_poll_delay(true),
             super::PROCESS_START_CHECK_INTERVAL
-        );
-        // A check waiting for its answer is read soon, whatever else is going on.
-        assert_eq!(
-            process_poll_delay(true, false),
-            super::PENDING_RESULT_POLL_INTERVAL
-        );
-        assert_eq!(
-            process_poll_delay(true, true),
-            super::PENDING_RESULT_POLL_INTERVAL
         );
     }
 }

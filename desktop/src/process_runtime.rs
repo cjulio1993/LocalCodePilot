@@ -789,7 +789,7 @@ impl LocalCodePilot {
                 // checks, opens and watches, as if it had been declared.
                 if state == ProcessState::Running
                     && http_process_ids.contains(id)
-                    && let Some(port) = probe_listening_port(running, now)
+                    && let Some(port) = probe_listening_port(running, now, ctx)
                 {
                     discovered_ports.push((id.clone(), port));
                 }
@@ -914,7 +914,7 @@ impl LocalCodePilot {
                             .or_else(|| running.urls.last())
                             .map(|url| url.address().to_owned())
                             .unwrap_or_else(|| format!("http://localhost:{}", port.value()));
-                        schedule_http_health_check(running, target, now);
+                        schedule_http_health_check(running, target, now, ctx);
                     }
                 } else {
                     let unavailable_since = running.port_unavailable_since.get_or_insert(now);
@@ -1020,13 +1020,9 @@ impl LocalCodePilot {
         }
     }
 
-    /// When the running processes need the next look. Output and exits wake the interface by
-    /// themselves (`spawn_output_reader_waking`); this covers the scheduled checks.
+    /// When the running processes need the next look. Output, exits and the answers of
+    /// background checks wake the interface by themselves; this covers the scheduled checks.
     fn process_poll_delay(&self) -> Duration {
-        let pending_result = self.managed.running.values().any(|running| {
-            !running.finished
-                && (running.http_health_receiver.is_some() || running.listener_probe.is_some())
-        });
         let starting = self.managed.processes.iter().any(|process| {
             process.state == ProcessState::Starting
                 && self
@@ -1035,6 +1031,6 @@ impl LocalCodePilot {
                     .get(&process.id)
                     .is_some_and(|running| !running.finished)
         });
-        process_poll_delay(pending_result, starting)
+        process_poll_delay(starting)
     }
 }
