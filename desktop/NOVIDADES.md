@@ -10,6 +10,12 @@ O app mostra esta lista uma vez depois de atualizar, em "LocalCodePilot atualiza
 
 O CI falha se a versão do app não tiver a sua seção válida aqui.
 
+## 1.0.0-alpha.3
+
+- PostgreSQL sem senha: o app pode criar e salvar uma senha, após sua confirmação.
+- Menos uso de CPU com projetos rodando.
+- O que roda mostra Rodando, Parado, Iniciando ou Com problema.
+
 ## 1.0.0-alpha.2
 
 - Altere os dados de conexão do banco pelo app, confira o resultado e desfaça a alteração se precisar.
