@@ -318,6 +318,7 @@ impl LocalCodePilot {
                         last_http_health_check: None,
                         listener_probe: None,
                         last_listener_probe: None,
+                        port_check: None,
                     },
                 );
                 self.managed.processes[index].state = if assigned_port.is_some() {
@@ -795,61 +796,36 @@ impl LocalCodePilot {
                 }
                 continue;
             };
-            let check_interval = if state == ProcessState::Starting {
-                PROCESS_START_CHECK_INTERVAL
-            } else {
-                PROCESS_HEALTH_CHECK_INTERVAL
+            // The system is read on a background thread (T047): the interface only applies the
+            // answer, here, with the same rules as before.
+            let answer = match &running.port_check {
+                Some(receiver) => match receiver.try_recv() {
+                    Ok(check) => {
+                        running.port_check = None;
+                        Some(check)
+                    }
+                    Err(TryRecvError::Empty) => continue,
+                    Err(TryRecvError::Disconnected) => {
+                        running.port_check = None;
+                        None
+                    }
+                },
+                None => None,
             };
-            if now.duration_since(running.last_health_check) < check_interval {
+            // An answer about another port (the reserved one changed meanwhile) is not used.
+            let Some(check) = answer.filter(|check| check.port == port) else {
+                if port_check_due(
+                    running.port_check.is_some(),
+                    state == ProcessState::Starting,
+                    now.duration_since(running.last_health_check),
+                ) {
+                    schedule_port_check(running, port, now, state == ProcessState::Starting, ctx);
+                }
                 continue;
-            }
-            running.last_health_check = now;
-            // The port only counts when this process (or a child) listens on it; otherwise the
-            // app would mark the project as running and check another program's site.
-            let listeners = listener_process_ids(port);
-            let belongs = |process_id: &u32| {
-                still_verified(running.verified_listener, *process_id, process_started_at)
-                    || process_descends_from(*process_id, running.child.id())
             };
-            let own_listener = listeners
-                .iter()
-                .copied()
-                .find(|process_id| belongs(process_id));
-            // Windows lets a server on 0.0.0.0 share the port with another program on
-            // 127.0.0.1, and the browser and the check then reach that other program: a port
-            // conflict, not the project's site. Listeners of the project itself on IPv4 and
-            // IPv6 are not a conflict.
-            let foreign_listener = listeners
-                .iter()
-                .copied()
-                .find(|process_id| !belongs(process_id));
-            let availability = match (own_listener, foreign_listener) {
-                (Some(_), Some(process_id)) => PortAvailability::Occupied {
-                    owner: Some(PortOwner {
-                        process_id,
-                        process_name: process_name(process_id),
-                    }),
-                },
-                (Some(process_id), None) => PortAvailability::Occupied {
-                    owner: Some(PortOwner {
-                        process_id,
-                        process_name: None,
-                    }),
-                },
-                (None, _) => inspect_tcp_port(port),
-            };
-            let port_is_listening = match port_listener(
-                availability,
-                running.verified_listener,
-                running.child.id(),
-                process_descends_from,
-                process_started_at,
-            ) {
-                PortListener::Project(process_id) => {
-                    running.verified_listener = process_id.map(|process_id| VerifiedListener {
-                        process_id,
-                        started_at: process_started_at(process_id),
-                    });
+            let port_is_listening = match check.listener {
+                PortListener::Project(_) => {
+                    running.verified_listener = check.verified;
                     running.foreign_listener = None;
                     true
                 }

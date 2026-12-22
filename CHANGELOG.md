@@ -18,6 +18,7 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ### Alterado
 
+- Menos uso de CPU com vários projetos rodando: a conferência de quem ouve a porta de cada projeto roda em segundo plano e lê a lista de processos do computador uma vez por conferência, em vez de várias. A tela não espera essa conferência, e os estados e a proteção contra confundir o projeto com outro programa continuam os mesmos. Numa medição com 10 sites rodando, o uso de CPU do app caiu de 60% a 70%.
 - Menos uso de CPU com projetos rodando: a tela deixou de ser redesenhada 10 vezes por segundo sem mudança. Ela atualiza quando chega uma linha de log, quando um processo encerra ou quando uma verificação termina, e olha os projetos a cada segundo (a cada meio segundo enquanto um deles inicia). Os intervalos das verificações não mudaram. Numa medição com 1 site rodando, o app foi de cerca de 10 para 1 redesenho por segundo.
 - Dependências atualizadas (tokio-postgres, rustls, sha2, windows-sys, sysinfo). As conexões TLS com MySQL e MariaDB passam a usar o backend aws-lc-rs, recomendado pelo rustls, no lugar do ring.
 - A atualização pelo app deixa de ser chamada de experimental no README e na Ajuda: você escolhe quando atualizar, o app verifica o download antes de instalar e, se a nova versão não abrir, tenta voltar à anterior.

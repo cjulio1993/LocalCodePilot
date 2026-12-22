@@ -89,9 +89,9 @@ use localcodepilot_platform::{
         inspect_program, managed_bin_directory, refreshed_environment_path,
     },
     ports::{
-        PortAvailability, PortOwner, answers_http, inspect_tcp_port, listener_process_ids,
-        listening_ports, process_descends_from, process_name, process_started_at,
-        terminate_process_tree,
+        PortAvailability, PortOwner, ProcessSnapshot, answers_http, inspect_tcp_port,
+        listener_process_ids, listening_ports, process_descends_from, process_name,
+        process_started_at, terminate_process_tree,
     },
 };
 use localcodepilot_runtime::database_connection::{
@@ -1671,6 +1671,104 @@ fn technology_color(technology: TechnologyKind) -> Color32 {
         TechnologyKind::Flutter => Color32::from_rgb(84, 197, 248),
         TechnologyKind::StaticSite => Color32::from_rgb(70, 180, 140),
         TechnologyKind::Containers => Color32::from_rgb(90, 160, 240),
+    }
+}
+
+#[cfg(test)]
+mod port_check_tests {
+    use super::{PortCheck, PortListener, check_project_port};
+
+    #[test]
+    fn the_project_listening_on_its_port_is_recognised_off_the_interface() {
+        let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = super::Port::new(socket.local_addr().unwrap().port()).unwrap();
+        let PortCheck {
+            port: checked,
+            listener,
+            verified,
+        } = std::thread::spawn(move || check_project_port(port, None, std::process::id()))
+            .join()
+            .unwrap();
+        assert_eq!(checked, port);
+        assert!(matches!(listener, PortListener::Project(_)), "{listener:?}");
+        // Where the system names the owner, it is confirmed with its start time.
+        if let PortListener::Project(Some(process_id)) = listener {
+            assert_eq!(
+                verified.map(|verified| verified.process_id),
+                Some(process_id)
+            );
+        }
+        drop(socket);
+    }
+
+    #[test]
+    fn only_answers_that_change_the_card_redraw_at_once() {
+        use super::{PortOwner, port_check_wakes_interface};
+
+        let other = PortListener::Foreign(PortOwner {
+            process_id: 1,
+            process_name: None,
+        });
+        // A healthy running project waits for the regular poll.
+        assert!(!port_check_wakes_interface(
+            false,
+            &PortListener::Project(Some(1))
+        ));
+        assert!(!port_check_wakes_interface(
+            false,
+            &PortListener::Project(None)
+        ));
+        // A lost or taken port, and any answer while starting, are shown at once.
+        assert!(port_check_wakes_interface(false, &PortListener::None));
+        assert!(port_check_wakes_interface(false, &other));
+        assert!(port_check_wakes_interface(
+            true,
+            &PortListener::Project(Some(1))
+        ));
+        assert!(port_check_wakes_interface(true, &PortListener::None));
+    }
+
+    #[test]
+    fn one_port_check_at_a_time_at_the_start_and_running_intervals() {
+        use super::{PROCESS_HEALTH_CHECK_INTERVAL, PROCESS_START_CHECK_INTERVAL, port_check_due};
+        use std::time::Duration;
+        let long_ago = Duration::from_secs(60);
+        // A check still running: no second one, whatever the time.
+        assert!(!port_check_due(true, true, long_ago));
+        assert!(!port_check_due(true, false, long_ago));
+        // Starting: every 0.5 s.
+        assert_eq!(PROCESS_START_CHECK_INTERVAL, Duration::from_millis(500));
+        assert!(!port_check_due(false, true, Duration::from_millis(499)));
+        assert!(port_check_due(false, true, Duration::from_millis(500)));
+        // Running: every 2 s.
+        assert_eq!(PROCESS_HEALTH_CHECK_INTERVAL, Duration::from_secs(2));
+        assert!(!port_check_due(false, false, Duration::from_millis(1_999)));
+        assert!(port_check_due(false, false, Duration::from_secs(2)));
+    }
+
+    #[test]
+    fn a_free_port_has_no_listener() {
+        let port = {
+            let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            socket.local_addr().unwrap().port()
+        };
+        let check = check_project_port(super::Port::new(port).unwrap(), None, std::process::id());
+        assert_eq!(check.listener, PortListener::None);
+        assert_eq!(check.verified, None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn another_program_on_the_port_is_not_taken_for_the_project() {
+        let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = super::Port::new(socket.local_addr().unwrap().port()).unwrap();
+        // A project process that is not this test, nor one of its ancestors.
+        let check = check_project_port(port, None, u32::MAX - 1);
+        match check.listener {
+            PortListener::Foreign(owner) => assert_eq!(owner.process_id, std::process::id()),
+            other => panic!("{other:?}"),
+        }
+        drop(socket);
     }
 }
 

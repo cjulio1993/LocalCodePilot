@@ -77,6 +77,73 @@ pub fn process_descends_from(process_id: u32, ancestor: u32) -> bool {
     })
 }
 
+/// The process table read once, for several questions about the same moment. On Windows every
+/// read lists all processes of the computer, even for a single PID, so one check that asks
+/// about start times, names and ancestry reads it once instead of once per question (T047).
+/// Take a new one for each check: an old snapshot could take a reused PID for the process it
+/// had before.
+pub struct ProcessSnapshot {
+    system: Option<System>,
+}
+
+impl ProcessSnapshot {
+    pub fn take() -> Self {
+        use sysinfo::ProcessRefreshKind;
+        let system = System::new().ok().map(|mut system| {
+            // Parent, name and start time come with the basic information.
+            system.refresh_processes_specifics(
+                ProcessesToUpdate::All,
+                false,
+                ProcessRefreshKind::nothing(),
+            );
+            system
+        });
+        Self { system }
+    }
+
+    /// Whether the process existed when the snapshot was taken.
+    pub fn contains(&self, process_id: u32) -> bool {
+        self.system
+            .as_ref()
+            .is_some_and(|system| system.process(Pid::from_u32(process_id)).is_some())
+    }
+
+    /// Same answer as [`process_started_at`], from this snapshot.
+    pub fn started_at(&self, process_id: u32) -> Option<u64> {
+        self.system
+            .as_ref()?
+            .process(Pid::from_u32(process_id))
+            .map(|process| process.start_time())
+    }
+
+    /// Same answer as [`process_name`], from this snapshot.
+    pub fn name(&self, process_id: u32) -> Option<String> {
+        self.system
+            .as_ref()?
+            .process(Pid::from_u32(process_id))
+            .map(|process| process.name().to_string_lossy().into_owned())
+    }
+
+    /// Same answer as [`process_descends_from`], from this snapshot.
+    pub fn descends_from(&self, process_id: u32, ancestor: u32) -> bool {
+        if process_id == ancestor {
+            return true;
+        }
+        // Without the process table, the relationship cannot be proven.
+        let Some(system) = self.system.as_ref() else {
+            return false;
+        };
+        descends_through(process_id, ancestor, |process_id| {
+            system
+                .process(Pid::from_u32(process_id))
+                .map(|process| ProcessLink {
+                    parent: process.parent().map(Pid::as_u32),
+                    started_at: process.start_time(),
+                })
+        })
+    }
+}
+
 /// Start time, executable and command line of a running process, to tell whether it is
 /// one the app started (database servers) without trusting the PID alone.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -492,6 +559,35 @@ fn ss_listeners(output: &str) -> Vec<(u16, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_snapshot_answers_like_the_single_reads() {
+        // A child process gives a real parent link to check.
+        #[cfg(windows)]
+        let mut child = std::process::Command::new("cmd")
+            .args(["/C", "ping -n 6 127.0.0.1 >NUL"])
+            .spawn()
+            .unwrap();
+        #[cfg(not(windows))]
+        let mut child = std::process::Command::new("sleep")
+            .arg("5")
+            .spawn()
+            .unwrap();
+        let me = std::process::id();
+        let snapshot = ProcessSnapshot::take();
+
+        assert_eq!(snapshot.started_at(me), process_started_at(me));
+        assert!(snapshot.started_at(me).is_some());
+        assert_eq!(snapshot.name(me), process_name(me));
+        assert!(snapshot.descends_from(child.id(), me));
+        assert!(!snapshot.descends_from(me, child.id()));
+        assert_eq!(
+            snapshot.descends_from(child.id(), me),
+            process_descends_from(child.id(), me)
+        );
+        child.kill().ok();
+        child.wait().ok();
+    }
 
     #[test]
     fn only_a_port_that_speaks_http_counts_as_a_site() {
