@@ -2156,7 +2156,8 @@ fn password_impediment(file: &Path, why: String) -> DatabaseFailure {
         reason: database_password::impediment(file),
         fix: None,
         detail_fix: None,
-        retry: false,
+        // "Tentar de novo" after the person fixes the file (out of Git, say).
+        retry: true,
         details: vec![why],
     }
 }

@@ -62,7 +62,7 @@ pub(super) fn generated_password_refusal(source: &Path, tracked: bool) -> Option
     }
     tracked.then(|| {
         format!(
-            "{name} está no Git: uma senha gravada nele iria para o repositório. Defina a senha numa cópia que não esteja no Git, como .env.local, ou em Alterar dados de conexão num arquivo fora do Git."
+            "{name} está no Git: uma senha gravada nele iria para o repositório. Tire o arquivo do Git (git rm --cached {name}) e use Iniciar de novo."
         )
     })
 }
