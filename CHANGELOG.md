@@ -11,6 +11,8 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 - Base da telemetria opcional (fase 1): consentimento, identificador aleatório de instalação, cinco eventos sem dados de projeto e envio em lotes com limites. **Nas versões publicadas ela fica oculta e inativa:** o executável não tem destino de coleta, a opção não aparece e nada é coletado nem enviado. Detalhes em `docs/DETALHES-TECNICOS.md`.
 - Telemetria opcional (fase 2, ainda oculta nas versões publicadas): cada lote leva só o SHA-256 do segredo da instalação, e **Excluir dados enviados**, com confirmação, pede ao serviço de coleta a exclusão dos dados desta instalação, avisando o sucesso só depois da confirmação do serviço.
 
+## [1.0.0-alpha.3] - 2026-12-22
+
 ### Corrigido
 
 - PostgreSQL com `DB_PASSWORD` vazio, o padrão do `.env.example` do Laravel, deixava o projeto em **Com problema**, e **Corrigir conexão** repetia a falha: o PostgreSQL não aceita senha vazia. Agora a confirmação de **Iniciar** e a de **Corrigir conexão** avisam que o LocalCodePilot vai criar uma senha e gravá-la em `DB_PASSWORD`, com uma cópia da configuração fora do projeto, e o login é testado antes de iniciar. Num arquivo que está no Git, numa senha escrita com variável ou num arquivo que o app não altera com segurança, nada é gravado e o cartão explica o motivo. MySQL e MariaDB não mudam.
