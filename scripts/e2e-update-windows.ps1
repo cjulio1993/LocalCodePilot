@@ -28,6 +28,17 @@
       instalador-falha     o instalador novo não conclui: a versão anterior reabre com Tentar de novo e Detalhes técnicos;
       instalador-nao-abriu a versão instalada não abre: a anterior volta, e a lista de programas mostra a nova.
 
+    Dados do usuário (sucesso e rollback): antes de abrir a versão antiga, o
+    script grava no APPDATA isolado um favorito, um comando personalizado e uma
+    confirmação de comando. Antes de "Atualizar agora", confere que eles estão
+    gravados. No fim, aprova só se a versão que ficou aberta manteve os mesmos
+    valores, com uma checagem separada para cada um. O relatório mostra só
+    verdadeiro ou falso, nunca o conteúdo das configurações. Para rodar só esses
+    dois cenários: -Cenario sucesso,rollback.
+    Fora desta automação: banco de dados com registro conhecido (exige baixar
+    o servidor), troca entre versões publicadas, instalador e macOS. Esses
+    casos ficam no roteiro manual.
+
     Os cenários do instalador precisam do Inno Setup 6. O instalador de teste usa
     outro AppId e não cria atalhos; a entrada dele em Aplicativos instalados é
     removida no fim de cada cenário.
@@ -55,6 +66,9 @@ $ErrorActionPreference = 'Stop'
 $repositorio = Split-Path -Parent $PSScriptRoot
 $versaoAntiga = '0.4.0-alpha.90'
 $versaoNova = '0.4.0-alpha.91'
+# Versão do pacote, que a janela de novidades usa (as duas acima existem só para o atualizador).
+$versaoDoPacote = [regex]::Match((Get-Content -LiteralPath (Join-Path $repositorio 'Cargo.toml') -Raw), '(?m)^version = "([^"]+)"').Groups[1].Value
+if (-not $versaoDoPacote) { throw 'Não encontrei a versão do pacote no Cargo.toml.' }
 # AppId do instalador descartável: nunca o da instalação real.
 $appIdDoTeste = '{7D1E2E57-0A11-4C0D-8E2E-5E7E57A1B2C3}'
 $todos = @('sucesso', 'sha-errado', 'queda-no-meio', 'rollback', 'confirmacao-lenta', 'fechamento-lento', 'sem-conexao', 'assinatura-invalida', 'processos-ativos', 'processo-durante-download', 'instalador-sucesso', 'instalador-falha', 'instalador-nao-abriu')
@@ -143,6 +157,42 @@ $compiladosNestaExecucao = @{}
 
 function Test-Contem([string]$Arquivo, [string]$Texto) {
     [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($Arquivo)).Contains($Texto)
+}
+
+# Dados do usuário que a atualização tem que manter (T049): um favorito, um comando
+# personalizado e uma confirmação de comando, no formato que o app grava.
+function New-DadosDoUsuario([string]$PastaDoProjeto, [string]$VersaoVista) {
+    [ordered]@{
+        schema_version     = 3
+        favorite_projects  = @($PastaDoProjeto)
+        custom_commands    = @([ordered]@{
+                project = $PastaDoProjeto; name = 'Servidor de teste'; program = 'python'
+                args = @('servidor.py', '--porta', '5799'); folder = ''; port = 5799
+            })
+        confirmed_commands = @('e2e0' + ('5a' * 30))
+        # Quem já usa o app tem a versão vista gravada: a do pacote, não a versão de teste do
+        # atualizador. Sem ela, o estado parece de uma versão antiga e as novidades abrem no
+        # lugar do aviso de atualização.
+        ultima_versao_vista = $VersaoVista
+    }
+}
+
+# Compara valores, não só a existência do arquivo. Devolve só verdadeiro ou falso por item:
+# o conteúdo das configurações nunca vai para o relatório.
+function Test-DadosDoUsuario([string]$Arquivo, $Esperado) {
+    $resultado = [ordered]@{ 'favorito preservado' = $false; 'comando personalizado preservado' = $false; 'confirmação de comando preservada' = $false }
+    try {
+        $estado = [IO.File]::ReadAllText($Arquivo, [Text.Encoding]::UTF8) | ConvertFrom-Json
+        $resultado['favorito preservado'] = @($estado.favorite_projects) -contains $Esperado.favorite_projects[0]
+        $comando = $Esperado.custom_commands[0]
+        $resultado['comando personalizado preservado'] = @($estado.custom_commands | Where-Object {
+                $_.project -eq $comando.project -and $_.name -eq $comando.name -and $_.program -eq $comando.program -and
+                ((@($_.args) -join "`n") -eq ($comando.args -join "`n")) -and $_.folder -eq $comando.folder -and $_.port -eq $comando.port
+            }).Count -eq 1
+        $resultado['confirmação de comando preservada'] = @($estado.confirmed_commands) -contains $Esperado.confirmed_commands[0]
+    }
+    catch {}
+    $resultado
 }
 
 function Test-Pronto([string]$Destino) {
@@ -330,6 +380,14 @@ function Invoke-Cenario([string]$Nome) {
     $configuracoes = New-Item -ItemType Directory -Force (Join-Path $appdata 'LocalCodePilot')
     # A varredura olha só uma pasta vazia, nunca os projetos reais.
     Set-Content -LiteralPath (Join-Path $configuracoes 'scan-roots.txt') -Value $projetos.FullName -Encoding ascii
+    $arquivoDeEstado = Join-Path $configuracoes.FullName 'workspace-state.json'
+    $dadosDoUsuario = $null
+    if ($Nome -in 'sucesso', 'rollback') {
+        # Pasta do favorito dentro do cenário, no formato de caminho que o catálogo grava.
+        $pastaFavorita = New-Item -ItemType Directory -Force (Join-Path $projetos.FullName 'site-favorito')
+        $dadosDoUsuario = New-DadosDoUsuario "\\?\$($pastaFavorita.FullName)" $versaoDoPacote
+        [IO.File]::WriteAllText($arquivoDeEstado, (ConvertTo-Json $dadosDoUsuario -Depth 5), (New-Object Text.UTF8Encoding $false))
+    }
     $comProjeto = $Nome -in 'processos-ativos', 'processo-durante-download'
     if ($comProjeto) {
         # Projeto descartável, sem dependências: um servidor Node que fica rodando.
@@ -435,6 +493,11 @@ function Invoke-Cenario([string]$Nome) {
             if ($Capturas -and $Nome -in 'sucesso', 'sha-errado') {
                 New-Item -ItemType Directory -Force $Capturas | Out-Null
                 Save-Janela $app.Id (Join-Path $Capturas "aviso-novidades-$Nome.png")
+            }
+            if ($dadosDoUsuario) {
+                # A versão antiga abriu com os dados: sem eles, a comparação final não provaria nada.
+                $faltando = @((Test-DadosDoUsuario $arquivoDeEstado $dadosDoUsuario).GetEnumerator() | Where-Object { -not $_.Value } | ForEach-Object { $_.Key -replace ' preservad[oa]$', '' })
+                if ($faltando) { throw "Os dados preparados não estão gravados antes de atualizar: $($faltando -join ', ')." }
             }
             if ($Nome -eq 'processos-ativos') {
                 # CA-5: com um projeto rodando, "Atualizar agora" pergunta antes de baixar.
@@ -598,6 +661,12 @@ function Invoke-Cenario([string]$Nome) {
                 $vistosNoAtualizador.ContainsKey('Reiniciando o LocalCodePilot...')
             $checagens['janela do atualizador nunca mostra o resultado'] = -not ($vistosNoAtualizador.Keys | Where-Object { $_ -like 'LocalCodePilot atualizado*' -or $_ -like '*foi restaurada*' })
             $checagens['atualizador e janela encerrados sozinhos'] = $atualizadorEncerrado
+        }
+        if ($dadosDoUsuario) {
+            # T049: a versão que ficou aberta (nova no sucesso, anterior no rollback) manteve os dados.
+            foreach ($item in (Test-DadosDoUsuario $arquivoDeEstado $dadosDoUsuario).GetEnumerator()) {
+                $checagens[$item.Key] = $item.Value
+            }
         }
         if ($Nome -eq 'confirmacao-lenta') {
             # O X só esconde a janela: o atualizador continua e a versão nova confirma sozinha.
