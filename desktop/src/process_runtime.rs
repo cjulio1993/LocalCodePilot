@@ -285,10 +285,10 @@ impl LocalCodePilot {
                 let process_id = child.id();
                 let (sender, output) = mpsc::channel();
                 if let Some(stdout) = child.stdout.take() {
-                    spawn_output_reader(stdout, sender.clone());
+                    spawn_output_reader_waking(stdout, sender.clone(), self.repaint.clone());
                 }
                 if let Some(stderr) = child.stderr.take() {
-                    spawn_output_reader(stderr, sender);
+                    spawn_output_reader_waking(stderr, sender, self.repaint.clone());
                 }
                 let mut logs = VecDeque::new();
                 if let (Some(preferred), Some(selected)) = (process.expected_port, alternative_port)
@@ -789,7 +789,7 @@ impl LocalCodePilot {
                 // checks, opens and watches, as if it had been declared.
                 if state == ProcessState::Running
                     && http_process_ids.contains(id)
-                    && let Some(port) = probe_listening_port(running, now)
+                    && let Some(port) = probe_listening_port(running, now, ctx)
                 {
                     discovered_ports.push((id.clone(), port));
                 }
@@ -914,7 +914,7 @@ impl LocalCodePilot {
                             .or_else(|| running.urls.last())
                             .map(|url| url.address().to_owned())
                             .unwrap_or_else(|| format!("http://localhost:{}", port.value()));
-                        schedule_http_health_check(running, target, now);
+                        schedule_http_health_check(running, target, now, ctx);
                     }
                 } else {
                     let unavailable_since = running.port_unavailable_since.get_or_insert(now);
@@ -1016,7 +1016,21 @@ impl LocalCodePilot {
             self.record_process_history(&id);
         }
         if has_running_process {
-            ctx.request_repaint_after(Duration::from_millis(100));
+            ctx.request_repaint_after(self.process_poll_delay());
         }
+    }
+
+    /// When the running processes need the next look. Output, exits and the answers of
+    /// background checks wake the interface by themselves; this covers the scheduled checks.
+    fn process_poll_delay(&self) -> Duration {
+        let starting = self.managed.processes.iter().any(|process| {
+            process.state == ProcessState::Starting
+                && self
+                    .managed
+                    .running
+                    .get(&process.id)
+                    .is_some_and(|running| !running.finished)
+        });
+        process_poll_delay(starting)
     }
 }
