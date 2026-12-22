@@ -686,6 +686,18 @@ pub(super) fn check_project_port(
     }
 }
 
+/// Whether a process needs a new port check: never while one is running for it, then every
+/// [`PROCESS_START_CHECK_INTERVAL`] while it starts and every [`PROCESS_HEALTH_CHECK_INTERVAL`]
+/// once it runs.
+pub(super) fn port_check_due(pending: bool, starting: bool, since_last_check: Duration) -> bool {
+    let interval = if starting {
+        PROCESS_START_CHECK_INTERVAL
+    } else {
+        PROCESS_HEALTH_CHECK_INTERVAL
+    };
+    !pending && since_last_check >= interval
+}
+
 /// Starts [`check_project_port`] in the background; the answer wakes the interface. A process
 /// has at most one check running: the next one is scheduled after this answer is read.
 pub(super) fn schedule_port_check(

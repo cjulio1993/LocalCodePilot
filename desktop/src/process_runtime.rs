@@ -796,11 +796,6 @@ impl LocalCodePilot {
                 }
                 continue;
             };
-            let check_interval = if state == ProcessState::Starting {
-                PROCESS_START_CHECK_INTERVAL
-            } else {
-                PROCESS_HEALTH_CHECK_INTERVAL
-            };
             // The system is read on a background thread (T047): the interface only applies the
             // answer, here, with the same rules as before.
             let answer = match &running.port_check {
@@ -819,7 +814,11 @@ impl LocalCodePilot {
             };
             // An answer about another port (the reserved one changed meanwhile) is not used.
             let Some(check) = answer.filter(|check| check.port == port) else {
-                if now.duration_since(running.last_health_check) >= check_interval {
+                if port_check_due(
+                    running.port_check.is_some(),
+                    state == ProcessState::Starting,
+                    now.duration_since(running.last_health_check),
+                ) {
                     schedule_port_check(running, port, now, ctx);
                 }
                 continue;

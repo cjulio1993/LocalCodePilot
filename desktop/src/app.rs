@@ -1702,6 +1702,24 @@ mod port_check_tests {
     }
 
     #[test]
+    fn one_port_check_at_a_time_at_the_start_and_running_intervals() {
+        use super::{PROCESS_HEALTH_CHECK_INTERVAL, PROCESS_START_CHECK_INTERVAL, port_check_due};
+        use std::time::Duration;
+        let long_ago = Duration::from_secs(60);
+        // A check still running: no second one, whatever the time.
+        assert!(!port_check_due(true, true, long_ago));
+        assert!(!port_check_due(true, false, long_ago));
+        // Starting: every 0.5 s.
+        assert_eq!(PROCESS_START_CHECK_INTERVAL, Duration::from_millis(500));
+        assert!(!port_check_due(false, true, Duration::from_millis(499)));
+        assert!(port_check_due(false, true, Duration::from_millis(500)));
+        // Running: every 2 s.
+        assert_eq!(PROCESS_HEALTH_CHECK_INTERVAL, Duration::from_secs(2));
+        assert!(!port_check_due(false, false, Duration::from_millis(1_999)));
+        assert!(port_check_due(false, false, Duration::from_secs(2)));
+    }
+
+    #[test]
     fn a_free_port_has_no_listener() {
         let port = {
             let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
