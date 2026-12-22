@@ -1702,6 +1702,33 @@ mod port_check_tests {
     }
 
     #[test]
+    fn only_answers_that_change_the_card_redraw_at_once() {
+        use super::{PortOwner, port_check_wakes_interface};
+
+        let other = PortListener::Foreign(PortOwner {
+            process_id: 1,
+            process_name: None,
+        });
+        // A healthy running project waits for the regular poll.
+        assert!(!port_check_wakes_interface(
+            false,
+            &PortListener::Project(Some(1))
+        ));
+        assert!(!port_check_wakes_interface(
+            false,
+            &PortListener::Project(None)
+        ));
+        // A lost or taken port, and any answer while starting, are shown at once.
+        assert!(port_check_wakes_interface(false, &PortListener::None));
+        assert!(port_check_wakes_interface(false, &other));
+        assert!(port_check_wakes_interface(
+            true,
+            &PortListener::Project(Some(1))
+        ));
+        assert!(port_check_wakes_interface(true, &PortListener::None));
+    }
+
+    #[test]
     fn one_port_check_at_a_time_at_the_start_and_running_intervals() {
         use super::{PROCESS_HEALTH_CHECK_INTERVAL, PROCESS_START_CHECK_INTERVAL, port_check_due};
         use std::time::Duration;

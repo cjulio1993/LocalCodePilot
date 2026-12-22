@@ -819,7 +819,7 @@ impl LocalCodePilot {
                     state == ProcessState::Starting,
                     now.duration_since(running.last_health_check),
                 ) {
-                    schedule_port_check(running, port, now, ctx);
+                    schedule_port_check(running, port, now, state == ProcessState::Starting, ctx);
                 }
                 continue;
             };

@@ -704,6 +704,7 @@ pub(super) fn schedule_port_check(
     running: &mut RunningProcess,
     port: Port,
     now: Instant,
+    starting: bool,
     repaint: &egui::Context,
 ) {
     running.last_health_check = now;
@@ -713,9 +714,21 @@ pub(super) fn schedule_port_check(
     running.port_check = Some(receiver);
     let repaint = repaint.clone();
     std::thread::spawn(move || {
-        let _ = sender.send(check_project_port(port, verified, project_process));
-        repaint.request_repaint();
+        let check = check_project_port(port, verified, project_process);
+        let wake = port_check_wakes_interface(starting, &check.listener);
+        let _ = sender.send(check);
+        if wake {
+            repaint.request_repaint();
+        }
     });
+}
+
+/// Whether a finished port check redraws the interface at once. Only when the answer can change
+/// what the card shows soon: a project that is starting, or a port that is no longer the
+/// project's. A running project still on its port waits for the next regular poll (at most
+/// [`RUNNING_POLL_INTERVAL`]), so ten healthy sites do not add a frame per check.
+pub(super) fn port_check_wakes_interface(starting: bool, listener: &PortListener) -> bool {
+    starting || !matches!(listener, PortListener::Project(_))
 }
 
 pub(super) fn port_listener(
