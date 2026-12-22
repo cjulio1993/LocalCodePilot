@@ -143,6 +143,11 @@ const PROCESS_PORT_LOSS_GRACE: Duration = Duration::from_secs(6);
 const LISTENER_PROBE_INTERVAL: Duration = Duration::from_secs(3);
 const HTTP_HEALTH_CHECK_INTERVAL: Duration = Duration::from_secs(10);
 const HTTP_HEALTH_CHECK_TIMEOUT: Duration = Duration::from_secs(3);
+/// While projects run with nothing new, the interface looks at them this often. It must stay
+/// shorter than the checks above, which only run when the interface looks.
+const RUNNING_POLL_INTERVAL: Duration = Duration::from_secs(1);
+/// A port probe or HTTP check running in the background is read this often until it answers.
+const PENDING_RESULT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const INSTALLATION_STEP_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1689,6 +1694,67 @@ mod output_tests {
         assert_eq!(lines.len(), 3);
         assert_eq!(lines[0], "um");
         assert_eq!(lines[2], "três");
+    }
+
+    #[test]
+    fn a_burst_of_output_asks_for_few_repaints_and_the_end_asks_at_once() {
+        let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let repaint = super::egui::Context::default();
+        let recorded = std::sync::Arc::clone(&requests);
+        repaint.set_request_repaint_callback(move |info| {
+            recorded.lock().unwrap().push(info.delay);
+        });
+        let output = (0..2_000)
+            .map(|line| format!("linha {line}\n"))
+            .collect::<String>();
+
+        let (sender, receiver) = std::sync::mpsc::channel();
+        super::spawn_output_reader_waking(
+            std::io::Cursor::new(output.into_bytes()),
+            sender,
+            repaint,
+        );
+        assert_eq!(receiver.iter().count(), 2_000);
+
+        let requests = requests.lock().unwrap();
+        let line_requests = requests
+            .iter()
+            .filter(|delay| **delay == super::OUTPUT_REPAINT_DELAY)
+            .count();
+        // One request per 50 ms of reading, not one per line.
+        assert!(
+            (1..=20).contains(&line_requests),
+            "{line_requests} requests for 2,000 lines"
+        );
+        // The process closed its output: the interface looks right away.
+        assert_eq!(requests.last(), Some(&std::time::Duration::ZERO));
+    }
+
+    #[test]
+    fn running_processes_are_not_redrawn_every_100_ms_without_a_reason() {
+        use super::process_poll_delay;
+        // Nothing new: once a second, still before the 2, 3 and 10 second checks.
+        assert_eq!(
+            process_poll_delay(false, false),
+            super::RUNNING_POLL_INTERVAL
+        );
+        assert!(super::RUNNING_POLL_INTERVAL < super::PROCESS_HEALTH_CHECK_INTERVAL);
+        assert!(super::RUNNING_POLL_INTERVAL < super::LISTENER_PROBE_INTERVAL);
+        assert!(super::RUNNING_POLL_INTERVAL < super::HTTP_HEALTH_CHECK_INTERVAL);
+        // Starting: the start check keeps its interval.
+        assert_eq!(
+            process_poll_delay(false, true),
+            super::PROCESS_START_CHECK_INTERVAL
+        );
+        // A check waiting for its answer is read soon, whatever else is going on.
+        assert_eq!(
+            process_poll_delay(true, false),
+            super::PENDING_RESULT_POLL_INTERVAL
+        );
+        assert_eq!(
+            process_poll_delay(true, true),
+            super::PENDING_RESULT_POLL_INTERVAL
+        );
     }
 }
 

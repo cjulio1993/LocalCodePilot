@@ -126,21 +126,82 @@ pub(super) fn spawn_output_reader(
     reader: impl Read + Send + 'static,
     sender: mpsc::Sender<String>,
 ) {
+    std::thread::spawn(move || read_output(reader, &sender, |_| {}));
+}
+
+/// Like [`spawn_output_reader`], and also wakes the interface: new lines are shown within
+/// [`OUTPUT_REPAINT_DELAY`] and the end of the output (the process closed it, usually by
+/// exiting) is handled right away. The interface then does not need to redraw on a fixed
+/// short interval while a project runs.
+pub(super) fn spawn_output_reader_waking(
+    reader: impl Read + Send + 'static,
+    sender: mpsc::Sender<String>,
+    repaint: egui::Context,
+) {
     std::thread::spawn(move || {
-        // Not `lines()`: it stops at the first line that is not UTF-8, and tools such as
-        // MSBuild write in the console code page ("Gerando Código..."), so the rest of the
-        // output was lost.
-        let mut reader = BufReader::new(reader);
-        let mut bytes = Vec::new();
-        while matches!(reader.read_until(b'\n', &mut bytes), Ok(read) if read > 0) {
-            let text = decode_output(&bytes);
-            let line = strip_terminal_sequences(text.trim_end_matches(['\r', '\n']));
-            bytes.clear();
-            if sender.send(line).is_err() {
-                break;
+        let mut last_request: Option<Instant> = None;
+        read_output(reader, &sender, |event| match event {
+            OutputEvent::Line => {
+                // A burst of lines asks once: the first request already schedules the frame
+                // that reads every line sent before it.
+                let now = Instant::now();
+                if last_request
+                    .is_none_or(|last| now.duration_since(last) >= OUTPUT_REPAINT_THROTTLE)
+                {
+                    last_request = Some(now);
+                    repaint.request_repaint_after(OUTPUT_REPAINT_DELAY);
+                }
             }
-        }
+            OutputEvent::Closed => repaint.request_repaint(),
+        });
     });
+}
+
+/// How soon a new output line reaches the screen.
+pub(super) const OUTPUT_REPAINT_DELAY: Duration = Duration::from_millis(100);
+/// Lines read within this interval of a repaint request ride on that request. Shorter than
+/// [`OUTPUT_REPAINT_DELAY`], so each of them is already in the channel when that frame runs.
+const OUTPUT_REPAINT_THROTTLE: Duration = Duration::from_millis(50);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum OutputEvent {
+    Line,
+    Closed,
+}
+
+fn read_output(
+    reader: impl Read,
+    sender: &mpsc::Sender<String>,
+    mut on_event: impl FnMut(OutputEvent),
+) {
+    // Not `lines()`: it stops at the first line that is not UTF-8, and tools such as
+    // MSBuild write in the console code page ("Gerando Código..."), so the rest of the
+    // output was lost.
+    let mut reader = BufReader::new(reader);
+    let mut bytes = Vec::new();
+    while matches!(reader.read_until(b'\n', &mut bytes), Ok(read) if read > 0) {
+        let text = decode_output(&bytes);
+        let line = strip_terminal_sequences(text.trim_end_matches(['\r', '\n']));
+        bytes.clear();
+        if sender.send(line).is_err() {
+            return;
+        }
+        on_event(OutputEvent::Line);
+    }
+    on_event(OutputEvent::Closed);
+}
+
+//
+/// A check waiting for its result is read soon; a project that is starting is checked at its
+/// start interval; otherwise once a second is enough for the 2, 3 and 10 second checks.
+pub(super) fn process_poll_delay(pending_result: bool, starting: bool) -> Duration {
+    if pending_result {
+        PENDING_RESULT_POLL_INTERVAL
+    } else if starting {
+        PROCESS_START_CHECK_INTERVAL
+    } else {
+        RUNNING_POLL_INTERVAL
+    }
 }
 
 pub(super) fn terminate_process(child: &mut Child) {

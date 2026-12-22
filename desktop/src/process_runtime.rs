@@ -285,10 +285,10 @@ impl LocalCodePilot {
                 let process_id = child.id();
                 let (sender, output) = mpsc::channel();
                 if let Some(stdout) = child.stdout.take() {
-                    spawn_output_reader(stdout, sender.clone());
+                    spawn_output_reader_waking(stdout, sender.clone(), self.repaint.clone());
                 }
                 if let Some(stderr) = child.stderr.take() {
-                    spawn_output_reader(stderr, sender);
+                    spawn_output_reader_waking(stderr, sender, self.repaint.clone());
                 }
                 let mut logs = VecDeque::new();
                 if let (Some(preferred), Some(selected)) = (process.expected_port, alternative_port)
@@ -1016,7 +1016,25 @@ impl LocalCodePilot {
             self.record_process_history(&id);
         }
         if has_running_process {
-            ctx.request_repaint_after(Duration::from_millis(100));
+            ctx.request_repaint_after(self.process_poll_delay());
         }
+    }
+
+    /// When the running processes need the next look. Output and exits wake the interface by
+    /// themselves (`spawn_output_reader_waking`); this covers the scheduled checks.
+    fn process_poll_delay(&self) -> Duration {
+        let pending_result = self.managed.running.values().any(|running| {
+            !running.finished
+                && (running.http_health_receiver.is_some() || running.listener_probe.is_some())
+        });
+        let starting = self.managed.processes.iter().any(|process| {
+            process.state == ProcessState::Starting
+                && self
+                    .managed
+                    .running
+                    .get(&process.id)
+                    .is_some_and(|running| !running.finished)
+        });
+        process_poll_delay(pending_result, starting)
     }
 }
