@@ -241,7 +241,7 @@ const SECTIONS: &[HelpSection] = &[
             ),
             Block::Item(
                 "Alterar dados de conexão",
-                "Em Banco de dados, use Alterar dados de conexão para corrigir o nome do banco, o usuário ou a senha no arquivo do projeto. A senha atual não aparece; deixe Nova senha em branco para mantê-la. Antes de alterar, o LocalCodePilot mostra o arquivo e as chaves, guarda uma cópia fora do projeto e testa a conexão novamente. Se um valor vier de variável ou não puder ser alterado com segurança, edite o arquivo manualmente. Num arquivo que está no Git, a senha não é gravada. Desfazer a alteração devolve a configuração anterior, se o arquivo não mudou depois.",
+                "Em Banco de dados, use Alterar dados de conexão para corrigir o nome do banco, o usuário ou a senha no arquivo do projeto. A senha atual não aparece; deixe Nova senha em branco para mantê-la. Ao preparar um PostgreSQL gerenciado para um projeto com senha vazia, o LocalCodePilot pode criar e gravar uma senha no arquivo do projeto após sua confirmação. Antes de alterar, o LocalCodePilot mostra o arquivo e as chaves, guarda uma cópia fora do projeto e testa a conexão novamente. Se um valor vier de variável ou não puder ser alterado com segurança, edite o arquivo manualmente. Num arquivo que está no Git, a senha não é gravada. Desfazer a alteração devolve a configuração anterior, se o arquivo não mudou depois.",
             ),
             Block::Item(
                 "Correções",

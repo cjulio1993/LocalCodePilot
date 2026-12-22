@@ -49,7 +49,7 @@ fn result_sentence(test: Option<&ConnectionTest>) -> &'static str {
 
 /// Whether `file` is tracked by Git in its repository. When the folder is in a repository
 /// and Git cannot answer, the answer is yes: a password is never written blindly.
-fn tracked_by_git(file: &Path) -> bool {
+pub(super) fn tracked_by_git(file: &Path) -> bool {
     let Some(folder) = file.parent() else {
         return false;
     };

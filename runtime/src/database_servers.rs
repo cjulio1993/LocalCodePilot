@@ -273,6 +273,13 @@ fn new_password() -> Result<String, ServerError> {
     Ok(base64_url(&bytes))
 }
 
+/// A random password for a project's user (T048): PostgreSQL refuses an empty password, so a
+/// project without one gets this, written to its own configuration after a confirmation.
+/// Same strength and alphabet as the administrator password: safe in SQL and in a `.env`.
+pub fn new_project_password() -> Result<String, ServerError> {
+    new_password()
+}
+
 fn new_id() -> Result<String, ServerError> {
     let mut bytes = [0_u8; 9];
     ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes)

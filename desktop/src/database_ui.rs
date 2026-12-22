@@ -242,6 +242,9 @@ pub(super) struct DatabaseRequest {
     pub new_server: bool,
     /// Visual C++ files missing on this computer (MySQL, PostgreSQL).
     pub missing_runtime: Vec<String>,
+    /// PostgreSQL with an empty password (T048): the file that receives the password the app
+    /// creates after the confirmation.
+    pub generate_in: Option<PathBuf>,
 }
 
 impl DatabaseRequest {
@@ -270,6 +273,8 @@ pub(super) struct SqlServerRequest {
     /// The terms checkbox; never checked by the app.
     pub accepted: bool,
     path: Option<std::ffi::OsString>,
+    /// PostgreSQL with an empty password (T048): see [`DatabaseRequest::generate_in`].
+    pub generate_in: Option<PathBuf>,
 }
 
 /// A fix waiting for the person's confirmation.
@@ -286,6 +291,8 @@ pub(super) enum FixConfirmation {
         server_id: String,
         requirement: DatabaseRequirement,
         user: String,
+        /// The project's password is empty (T048): the app creates one in this file first.
+        generate_in: Option<PathBuf>,
     },
     NewData {
         project: PathBuf,
@@ -705,6 +712,10 @@ impl LocalCodePilot {
             } else {
                 vec![]
             };
+            let generate_in = match generated_password_file(requirement, &credentials) {
+                Ok(file) => file,
+                Err(failure) => return DatabaseGate::Blocked(failure),
+            };
             let request = DatabaseRequest {
                 project: project_path.to_path_buf(),
                 requirement: requirement.clone(),
@@ -715,8 +726,10 @@ impl LocalCodePilot {
                 password: credentials.password_for_setup(),
                 new_server: managed.is_none(),
                 missing_runtime,
+                generate_in,
             };
-            if request.new_server {
+            // The person also confirms a password the app would write in the project (T048).
+            if request.new_server || request.generate_in.is_some() {
                 // First time: the person decides (CA-3).
                 self.database.confirmation = Some(request);
             } else {
@@ -888,6 +901,7 @@ impl LocalCodePilot {
         {
             return Err(DatabaseFailure::plain(ServerError::InvalidName.to_string()));
         }
+        let generate_in = generated_password_file(requirement, &credentials)?;
         let path = self.environment_path.clone();
         let Some(engine) = ready_container_engine(path.as_deref()) else {
             return Err(DatabaseFailure {
@@ -913,6 +927,7 @@ impl LocalCodePilot {
             replaces,
             accepted: false,
             path,
+            generate_in,
         })
     }
 
@@ -1138,7 +1153,19 @@ impl LocalCodePilot {
                     )
                 })
                 .unwrap_or_default();
-            if shared.is_empty() {
+            let refusal = self
+                .project_environments
+                .get(project)
+                .map(Self::managed_requirements)
+                .unwrap_or_default()
+                .first()
+                .and_then(|requirement| {
+                    generated_password_file(requirement, &read_credentials(requirement)).err()
+                });
+            if let Some(refusal) = refusal {
+                result.reason = refusal.reason;
+                result.details.extend(refusal.details);
+            } else if shared.is_empty() {
                 result.fix = Some(DatabaseFix::FixPassword);
             } else {
                 let names: Vec<_> = shared.into_iter().map(|(_, name)| name).collect();
@@ -1270,11 +1297,19 @@ impl LocalCodePilot {
                     to,
                 })
             }
-            DatabaseFix::FixPassword => server.map(|server_id| FixConfirmation::FixPassword {
-                project: project_path.to_path_buf(),
-                server_id,
-                user: read_credentials(&requirement).user.unwrap_or_default(),
-                requirement: requirement.clone(),
+            DatabaseFix::FixPassword => server.map(|server_id| {
+                let credentials = read_credentials(&requirement);
+                FixConfirmation::FixPassword {
+                    project: project_path.to_path_buf(),
+                    server_id,
+                    user: credentials.user.clone().unwrap_or_default(),
+                    generate_in: database_password::needs_generated_password(
+                        &requirement,
+                        &credentials,
+                    )
+                    .then(|| requirement.source.clone()),
+                    requirement: requirement.clone(),
+                }
             }),
             DatabaseFix::NewData => {
                 server
@@ -1441,21 +1476,29 @@ impl LocalCodePilot {
             .default_width(520.0)
             .show(root_ui, |ui| {
                 let size = size_label(request.package.size_bytes);
-                ui.label(format!(
-                    "O LocalCodePilot vai baixar {} ({size}), criar o banco {} e o usuário {}. O servidor aceitará conexões só deste computador. O programa e os dados ficarão na pasta do LocalCodePilot. Ao fechar o aplicativo, tentaremos encerrar o servidor; os dados permanecerão.",
-                    request.engine_label(),
-                    request.database,
-                    request.user
-                ));
-                ui.add_space(6.0);
-                ui.label(RichText::new(format!("Download: {size}")).color(theme::MUTED));
-                ui.label(
-                    RichText::new(format!(
-                        "Espaço necessário após o preparo: {}",
-                        size_label(request.package.space_bytes)
-                    ))
-                    .color(theme::MUTED),
-                );
+                if request.new_server {
+                    ui.label(format!(
+                        "O LocalCodePilot vai baixar {} ({size}), criar o banco {} e o usuário {}. O servidor aceitará conexões só deste computador. O programa e os dados ficarão na pasta do LocalCodePilot. Ao fechar o aplicativo, tentaremos encerrar o servidor; os dados permanecerão.",
+                        request.engine_label(),
+                        request.database,
+                        request.user
+                    ));
+                }
+                if let Some(file) = &request.generate_in {
+                    ui.add_space(6.0);
+                    ui.label(database_password::prepare_paragraph(file));
+                }
+                if request.new_server {
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(format!("Download: {size}")).color(theme::MUTED));
+                    ui.label(
+                        RichText::new(format!(
+                            "Espaço necessário após o preparo: {}",
+                            size_label(request.package.space_bytes)
+                        ))
+                        .color(theme::MUTED),
+                    );
+                }
                 egui::CollapsingHeader::new("Detalhes técnicos")
                     .id_salt("database-prepare-details")
                     .show(ui, |ui| {
@@ -1519,6 +1562,17 @@ impl LocalCodePilot {
         let project = request.project.clone();
         if confirm {
             self.database.confirmation = None;
+            let mut request = request;
+            // The file first (T048); the server gets the same password in the job.
+            if let Some(file) = request.generate_in.clone() {
+                match database_password::write_generated_password(&file) {
+                    Ok(password) => request.password = password,
+                    Err(why) => {
+                        self.record_database_failure(&project, password_impediment(&file, why));
+                        return;
+                    }
+                }
+            }
             self.spawn_job(&project, request.engine_label(), true, move |sender| {
                 run_start_job(&request, sender)
             });
@@ -1550,6 +1604,16 @@ impl LocalCodePilot {
             SqlChoice::Confirm => {
                 self.database.sql_confirmation = None;
                 let project = request.project.clone();
+                let mut request = request;
+                if let Some(file) = request.generate_in.clone() {
+                    match database_password::write_generated_password(&file) {
+                        Ok(password) => request.password = password,
+                        Err(why) => {
+                            self.record_database_failure(&project, password_impediment(&file, why));
+                            return;
+                        }
+                    }
+                }
                 self.spawn_job(&project, kind_name(request.kind), true, move |sender| {
                     run_sql_prepare_job(&request, sender)
                 });
@@ -1568,11 +1632,16 @@ impl LocalCodePilot {
                 ),
                 "Alterar e iniciar",
             ),
-            FixConfirmation::FixPassword { user, .. } => (
+            FixConfirmation::FixPassword {
+                user, generate_in, ..
+            } => (
                 "Corrigir conexão?",
-                format!(
-                    "Vamos trocar, no banco gerenciado pelo LocalCodePilot, a senha do usuário {user} pela senha configurada neste projeto. Outros projetos que usam esse usuário podem precisar atualizar a conexão."
-                ),
+                match generate_in {
+                    Some(file) => database_password::fix_text(user, file),
+                    None => format!(
+                        "Vamos trocar, no banco gerenciado pelo LocalCodePilot, a senha do usuário {user} pela senha configurada neste projeto. Outros projetos que usam esse usuário podem precisar atualizar a conexão."
+                    ),
+                },
                 "Corrigir e iniciar",
             ),
             FixConfirmation::NewData { .. } => (
@@ -1642,7 +1711,15 @@ impl LocalCodePilot {
                 server_id,
                 requirement,
                 user,
+                generate_in,
             } => {
+                // The file first (T048): the job then reads the new password from it.
+                if let Some(file) = &generate_in
+                    && let Err(why) = database_password::write_generated_password(file)
+                {
+                    self.record_database_failure(&project, password_impediment(file, why));
+                    return;
+                }
                 let engine = requirement.engine.label();
                 self.spawn_job(&project, engine, true, move |_| {
                     run_fix_password_job(&server_id, &requirement, &user)
@@ -1991,6 +2068,10 @@ fn postgres_confirmation_window(
                     old.volume()
                 ));
             }
+            if let Some(file) = &request.generate_in {
+                ui.add_space(6.0);
+                ui.label(database_password::prepare_paragraph(file));
+            }
             ui.add_space(6.0);
             ui.label(
                 RichText::new(format!(
@@ -2049,6 +2130,35 @@ fn postgres_confirmation_window(
         SqlChoice::Confirm
     } else {
         SqlChoice::Waiting
+    }
+}
+
+/// The file that receives the password the app creates for a PostgreSQL project without one
+/// (T048), `None` when none is needed, or the card's impediment when the file cannot be changed
+/// safely: then neither the file nor the server is touched (CA-4).
+fn generated_password_file(
+    requirement: &DatabaseRequirement,
+    credentials: &localcodepilot_runtime::database_connection::DatabaseCredentials,
+) -> Result<Option<PathBuf>, DatabaseFailure> {
+    if !database_password::needs_generated_password(requirement, credentials) {
+        return Ok(None);
+    }
+    let file = &requirement.source;
+    let tracked = connection_form_ui::tracked_by_git(file);
+    match database_password::generated_password_refusal(file, tracked) {
+        Some(why) => Err(password_impediment(file, why)),
+        None => Ok(Some(file.clone())),
+    }
+}
+
+fn password_impediment(file: &Path, why: String) -> DatabaseFailure {
+    DatabaseFailure {
+        reason: database_password::impediment(file),
+        fix: None,
+        detail_fix: None,
+        // "Tentar de novo" after the person fixes the file (out of Git, say).
+        retry: true,
+        details: vec![why],
     }
 }
 
@@ -2146,6 +2256,15 @@ fn test_moment(at: std::time::SystemTime) -> String {
 /// A private copy of a project's configuration file before the app changes it (T040), in
 /// the app's own folder.
 pub(super) fn keep_private_copy(file: &Path, contents: &[u8]) -> Result<PathBuf, String> {
+    keep_private_copy_in(&env_copies_directory(), file, contents)
+}
+
+/// [`keep_private_copy`] in `directory`: tests keep their copies out of the app's folder.
+pub(super) fn keep_private_copy_in(
+    directory: &Path,
+    file: &Path,
+    contents: &[u8],
+) -> Result<PathBuf, String> {
     let moment = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_nanos())
@@ -2159,11 +2278,7 @@ pub(super) fn keep_private_copy(file: &Path, contents: &[u8]) -> Result<PathBuf,
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "config".into());
-    write_private_copy(
-        &env_copies_directory(),
-        &format!("{project}-{name}-{moment}"),
-        contents,
-    )
+    write_private_copy(directory, &format!("{project}-{name}-{moment}"), contents)
 }
 
 /// Why a copy did not go back.
@@ -2400,7 +2515,7 @@ fn run_start_job(request: &DatabaseRequest, sender: &Sender<JobEvent>) -> JobRes
             }
         }
     };
-    let actions = match database_servers::ensure_project_database(
+    let mut actions = match database_servers::ensure_project_database(
         &server,
         &vault,
         &request.database,
@@ -2414,6 +2529,25 @@ fn run_start_job(request: &DatabaseRequest, sender: &Sender<JobEvent>) -> JobRes
             return JobResult::Failed(failure);
         }
     };
+    // A password the app created (T048): a user that already existed, with no password, gets
+    // the same one as the file.
+    if request.generate_in.is_some() {
+        if let Err(error) = database_servers::set_project_password(
+            &server,
+            &vault,
+            &request.user,
+            &request.password,
+        ) {
+            let mut failure = JobFailure::text(error.to_string());
+            failure.server_id = Some(server.id.clone());
+            return JobResult::Failed(failure);
+        }
+        actions.push(format!(
+            "senha criada para o usuário {} e gravada em {}",
+            request.user,
+            display_path(&request.requirement.source)
+        ));
+    }
     let test = project_login(&request.requirement);
     match test.as_ref().map(|test| &test.outcome) {
         Some(ConnectionOutcome::Connected) => JobResult::Ready {
@@ -3047,6 +3181,7 @@ mod tests {
             replaces: None,
             accepted: true,
             path: None,
+            generate_in: None,
         };
         let (choice, _, focused) = sql_confirmation_frames(&mut request, &[]);
         assert_eq!(choice, SqlChoice::Waiting);
@@ -3083,6 +3218,7 @@ mod tests {
             replaces: None,
             accepted: false,
             path: None,
+            generate_in: None,
         }
     }
 
@@ -3116,6 +3252,33 @@ mod tests {
         };
         let (choice, _, _) = sql_confirmation_frames(&mut request, &[escape]);
         assert_eq!(choice, SqlChoice::Cancel);
+    }
+
+    #[test]
+    fn an_empty_postgres_password_is_announced_before_anything_changes() {
+        // T048, CA-1 and CA-7 on macOS and Linux: the paragraph names the file and the setting,
+        // the focus stays on "Agora não", and nothing is written by showing the window.
+        let mut request = postgres_request();
+        request.password = String::new();
+        request.generate_in = Some(PathBuf::from("loja").join(".env"));
+        let (choice, nodes, focused) = sql_confirmation_frames(&mut request, &[]);
+        assert_eq!(choice, SqlChoice::Waiting);
+        assert_eq!(focused.as_deref(), Some("Agora não"));
+        let text = nodes
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>()
+            .join(" | ");
+        assert!(text.contains("A senha do banco neste projeto está vazia. O LocalCodePilot vai criar uma senha e gravá-la em DB_PASSWORD no arquivo .env. Guardaremos uma cópia da configuração atual fora do projeto. A senha não será exibida."), "{text}");
+        assert!(request.password.is_empty());
+        // Without an empty password, the window has no such paragraph (CA-6).
+        let mut plain = postgres_request();
+        let (_, nodes, _) = sql_confirmation_frames(&mut plain, &[]);
+        assert!(
+            !nodes
+                .iter()
+                .any(|(name, _)| name.contains("senha do banco"))
+        );
     }
 
     #[test]
@@ -3318,6 +3481,7 @@ mod tests {
             replaces: None,
             accepted: false,
             path: None,
+            generate_in: None,
         };
         let (choice, nodes) = sql_confirmation_tree(&mut request);
         let find = |nodes: &[(String, bool)], name: &str| {

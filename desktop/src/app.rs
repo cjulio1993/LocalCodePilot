@@ -10,6 +10,8 @@ mod components;
 mod connection_form_ui;
 #[path = "container_ui.rs"]
 mod container_ui;
+#[path = "database_password.rs"]
+mod database_password;
 #[path = "database_ui.rs"]
 mod database_ui;
 #[path = "databases_tab_ui.rs"]
