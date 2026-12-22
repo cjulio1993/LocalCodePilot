@@ -89,9 +89,9 @@ use localcodepilot_platform::{
         inspect_program, managed_bin_directory, refreshed_environment_path,
     },
     ports::{
-        PortAvailability, PortOwner, answers_http, inspect_tcp_port, listener_process_ids,
-        listening_ports, process_descends_from, process_name, process_started_at,
-        terminate_process_tree,
+        PortAvailability, PortOwner, ProcessSnapshot, answers_http, inspect_tcp_port,
+        listener_process_ids, listening_ports, process_descends_from, process_name,
+        process_started_at, terminate_process_tree,
     },
 };
 use localcodepilot_runtime::database_connection::{

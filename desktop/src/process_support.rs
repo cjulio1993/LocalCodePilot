@@ -611,9 +611,27 @@ pub(super) fn check_project_port(
     // The port only counts when this process (or a child) listens on it; otherwise the app
     // would mark the project as running and check another program's site.
     let listeners = listener_process_ids(port);
+    // One read of the process table answers every question below (start times, names,
+    // ancestry); none is needed when nobody listens.
+    let snapshot = (!listeners.is_empty()).then(ProcessSnapshot::take);
+    // A process born after the snapshot (a server that just started) is read directly, as
+    // before, so it is not taken for another program.
+    let known = |process_id: u32| {
+        snapshot
+            .as_ref()
+            .filter(|snapshot| snapshot.contains(process_id))
+    };
+    let started_at = |process_id: u32| match known(process_id) {
+        Some(snapshot) => snapshot.started_at(process_id),
+        None => process_started_at(process_id),
+    };
+    let descends_from = |process_id: u32, ancestor: u32| match known(process_id) {
+        Some(snapshot) => snapshot.descends_from(process_id, ancestor),
+        None => process_descends_from(process_id, ancestor),
+    };
     let belongs = |process_id: &u32| {
-        still_verified(verified, *process_id, process_started_at)
-            || process_descends_from(*process_id, project_process)
+        still_verified(verified, *process_id, started_at)
+            || descends_from(*process_id, project_process)
     };
     let own_listener = listeners
         .iter()
@@ -631,7 +649,10 @@ pub(super) fn check_project_port(
         (Some(_), Some(process_id)) => PortAvailability::Occupied {
             owner: Some(PortOwner {
                 process_id,
-                process_name: process_name(process_id),
+                process_name: match known(process_id) {
+                    Some(snapshot) => snapshot.name(process_id),
+                    None => process_name(process_id),
+                },
             }),
         },
         (Some(process_id), None) => PortAvailability::Occupied {
@@ -640,19 +661,21 @@ pub(super) fn check_project_port(
                 process_name: None,
             }),
         },
+        // Nobody listening, or only listeners the table did not tie to the project: the
+        // full inspection, as before.
         (None, _) => inspect_tcp_port(port),
     };
     let listener = port_listener(
         availability,
         verified,
         project_process,
-        process_descends_from,
-        process_started_at,
+        descends_from,
+        started_at,
     );
     let verified = match &listener {
         PortListener::Project(process_id) => process_id.map(|process_id| VerifiedListener {
             process_id,
-            started_at: process_started_at(process_id),
+            started_at: started_at(process_id),
         }),
         _ => verified,
     };
