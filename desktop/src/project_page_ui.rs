@@ -68,9 +68,17 @@ impl LocalCodePilot {
             .iter()
             .filter(|process| process.project_path == path)
             .collect::<Vec<_>>();
+        let project = self.projects.iter().find(|project| project.path == path);
+        let running = |process: &&&ProjectProcess| self.managed.running.contains_key(&process.id);
+        // The service that serves the site first, as "Abrir site" does: with a Frontend and a
+        // Laravel server, "Ver logs" opens the server's (T052, CA-7).
         processes
             .iter()
-            .find(|process| self.managed.running.contains_key(&process.id))
+            .filter(running)
+            .find(|process| {
+                project.is_some_and(|project| process_exposes_application_url(project, process))
+            })
+            .or_else(|| processes.iter().find(running))
             .or_else(|| {
                 processes.iter().find(|process| {
                     self.workspace_state
@@ -414,7 +422,7 @@ impl LocalCodePilot {
                         {
                             *action = Some(ProjectCardAction::EditConnection(project.path.clone()));
                         }
-                    } else if primary_button(ui, &summary.primary, 140.0, None) {
+                    } else if primary_button(ui, summary, 140.0, None) {
                         *action = Some(primary_to_card_action(project, summary));
                     }
                     if can_retry(summary) && retry_button(ui) {
@@ -489,13 +497,24 @@ impl LocalCodePilot {
             return;
         };
         let extras = self.database_card_extras(&project.path);
+        // While the app downloads or prepares the server, the row says the same step as the
+        // summary, not that the database is not running (T052, CA-4).
+        let preparing = self
+            .database
+            .jobs
+            .get(&project.path)
+            .filter(|job| job.visible)
+            .map(|job| job.step.text(job.engine));
+        let starting = summary.state == ProjectState::Starting;
         for database in &environment.databases {
             let matching_container = database
                 .requirement
                 .host
                 .as_deref()
                 .and_then(|host| self.database_container_running(&project.path, host));
-            let state = database.card_state(matching_container);
+            let state = preparing
+                .clone()
+                .unwrap_or_else(|| database.card_state(matching_container));
             Frame::new()
                 .fill(theme::SURFACE)
                 .stroke(Stroke::new(1.0, theme::BORDER))
@@ -529,7 +548,10 @@ impl LocalCodePilot {
             .and_then(|failure| failure.detail_fix);
         let editable = self.connection_form_target(&project.path).is_some();
         // No empty row when there is no action: it left a gap before Logs (T053).
-        let any_action = detail_fix.is_some() || extras.can_stop || extras.remote || editable;
+        // "Parar o banco de dados" leaves the first layer while the project starts; it stays in
+        // "Detalhes técnicos", with the same protection (T052, CA-5).
+        let can_stop_here = extras.can_stop && !starting;
+        let any_action = detail_fix.is_some() || can_stop_here || extras.remote || editable;
         if any_action {
             ui.horizontal_wrapped(|ui| {
                 if let Some(fix) = detail_fix
@@ -537,7 +559,7 @@ impl LocalCodePilot {
                 {
                     *action = Some(ProjectCardAction::DatabaseFix(project.path.clone(), fix));
                 }
-                if extras.can_stop && ui.button("Parar o banco de dados").clicked() {
+                if can_stop_here && ui.button("Parar o banco de dados").clicked() {
                     *action = Some(ProjectCardAction::StopDatabase(project.path.clone()));
                 }
                 if extras.remote && ui.button("Testar conexão").clicked() {
@@ -562,7 +584,10 @@ impl LocalCodePilot {
             });
         }
         // Stopping the project leaves a shared server on (T038, CA-9): say so where it is.
-        if database_keeps_running(summary.state, &environment.databases) {
+        // After a cancelled migration confirmation the reason already says it (T052, CA-3).
+        if database_keeps_running(summary.state, &environment.databases)
+            && !self.migrations.cancelled.contains(&project.path)
+        {
             ui.label(
                 RichText::new("Projeto parado. O banco de dados continua rodando.")
                     .size(theme::TEXT_BODY),

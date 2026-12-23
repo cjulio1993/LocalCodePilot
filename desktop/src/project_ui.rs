@@ -1046,11 +1046,24 @@ impl LocalCodePilot {
                 .get(&project.path)
                 .filter(|job| job.visible)
                 .map(|job| job.step.text(job.engine))
-                .or_else(|| self.migrations.step(&project.path)),
+                .or_else(|| self.migrations.step(&project.path))
+                // The migrations wait for a confirmation: the start goes on, it is not stopped
+                // (T052, CA-1).
+                .or_else(|| {
+                    self.migrations
+                        .awaiting(&project.path)
+                        .then(|| migration_ui::AWAITING.to_owned())
+                }),
             database_failure: self.database.failures.get(&project.path),
             database_note: self.database.notes.get(&project.path).map(String::as_str),
             migration_failed: self.migrations.failed.contains(&project.path),
         });
+        // A cancelled migration confirmation is why a ready project did not start (T052, CA-3).
+        if summary.rule == DiagnosticRule::Ready
+            && self.migrations.cancelled.contains(&project.path)
+        {
+            summary.reason = Some(migration_ui::CANCELLED.to_owned());
+        }
         // A Compose protection that blocks the start is the reason; no Iniciar is offered
         // until it is solved (T038, CA-5 and CA-6).
         if summary.primary == PrimaryAction::StartWithContainers
@@ -1537,6 +1550,24 @@ fn stop_label(summary: &ProjectSummary) -> String {
     }
 }
 
+/// While the project starts: a spinner large enough to see, which a screen reader names
+/// with the current step, "Iniciando: Baixando PostgreSQL" (T052, CA-6).
+pub(super) fn starting_spinner(ui: &mut egui::Ui, summary: &ProjectSummary) {
+    let response = ui.add(egui::Spinner::new().size(STARTING_SPINNER_SIZE));
+    let name = starting_name(summary.reason.as_deref());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ProgressIndicator, true, &name));
+}
+
+pub(super) const STARTING_SPINNER_SIZE: f32 = 16.0;
+
+/// "Iniciando: {etapa}", without the step's final period.
+fn starting_name(step: Option<&str>) -> String {
+    match step.map(|step| step.trim().trim_end_matches('.')) {
+        Some(step) if !step.is_empty() => format!("Iniciando: {step}"),
+        _ => "Iniciando".to_owned(),
+    }
+}
+
 fn short_url(url: &str) -> &str {
     url.trim_start_matches("http://")
         .trim_start_matches("https://")
@@ -1544,9 +1575,15 @@ fn short_url(url: &str) -> &str {
 
 /// Main action as a filled button. Returns true when clicked.
 /// In a list, `of` names the project, so a screen reader says "Iniciar loja-web".
-fn primary_button(ui: &mut egui::Ui, action: &PrimaryAction, width: f32, of: Option<&str>) -> bool {
+fn primary_button(
+    ui: &mut egui::Ui,
+    summary: &ProjectSummary,
+    width: f32,
+    of: Option<&str>,
+) -> bool {
+    let action = &summary.primary;
     let Some(label) = action.label() else {
-        ui.spinner();
+        starting_spinner(ui, summary);
         return false;
     };
     announced(
@@ -1822,12 +1859,12 @@ fn actions_cell(
                         *action = Some(stop_action(project, summary));
                     }
                 } else {
-                    ui.spinner();
+                    starting_spinner(ui, summary);
                 }
             }
             ProjectState::Stopped | ProjectState::Problem => {
                 if !matches!(summary.primary, PrimaryAction::Details)
-                    && primary_button(ui, &summary.primary, 0.0, Some(&project.name))
+                    && primary_button(ui, summary, 0.0, Some(&project.name))
                 {
                     *action = Some(primary_to_card_action(project, summary));
                 }
@@ -2918,6 +2955,37 @@ mod tests {
             Some("A instalação das dependências falhou")
         );
         assert_eq!(summary.primary, PrimaryAction::ViewInstallLogs);
+    }
+
+    #[test]
+    fn a_pending_migration_confirmation_keeps_the_project_starting() {
+        // T052, CA-1: while the confirmation waits, the project is starting, not stopped.
+        let environment = ready();
+        let mut waiting = facts(&environment);
+        waiting.database_step = Some(migration_ui::AWAITING.to_owned());
+        let summary = summarize_project(&waiting);
+        assert_eq!(summary.state, ProjectState::Starting);
+        assert_eq!(summary.rule, DiagnosticRule::DatabasePreparing);
+        assert_eq!(
+            summary.reason.as_deref(),
+            Some("Aguardando sua confirmação para rodar as migrations.")
+        );
+        assert_eq!(summary.primary, PrimaryAction::Wait);
+    }
+
+    #[test]
+    fn the_starting_indicator_names_the_step() {
+        // T052, CA-6.
+        assert_eq!(STARTING_SPINNER_SIZE, 16.0);
+        assert_eq!(
+            starting_name(Some("Baixando PostgreSQL: 84% (54 de 65 MB)")),
+            "Iniciando: Baixando PostgreSQL: 84% (54 de 65 MB)"
+        );
+        assert_eq!(
+            starting_name(Some(migration_ui::AWAITING)),
+            "Iniciando: Aguardando sua confirmação para rodar as migrations"
+        );
+        assert_eq!(starting_name(None), "Iniciando");
     }
 
     #[test]
