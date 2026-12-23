@@ -31,7 +31,7 @@ use std::{
 };
 
 /// The pinned image: version, digest and license terms go together.
-pub const IMAGE: &str = "mcr.microsoft.com/mssql/server:2022-CU28-GDR1-ubuntu-22.04@sha256:f30bcdd9ede0bc9edcea5423ce88a9aa1d67dd9ff91d0fd69b137a902b27acbb";
+pub const IMAGE: &str = "mcr.microsoft.com/mssql/server:2022-CU28-GDR1-ubuntu-22.04@sha256:aa8b3d8c1fcfbc2613c30c9f47df4cdb83cca7d1af3793809be23d9268dc8aff";
 pub const VERSION_LABEL: &str = "SQL Server 2022 (CU28 GDR1), edição Developer";
 /// Images pinned by earlier versions, still recognized on the containers they created: the
 /// registry dropped the plain CU28 tag in December 2026, and a container made from it keeps
