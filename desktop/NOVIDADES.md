@@ -10,6 +10,12 @@ O app mostra esta lista uma vez depois de atualizar, em "LocalCodePilot atualiza
 
 O CI falha se a versão do app não tiver a sua seção válida aqui.
 
+## 1.0.0-rc.2
+
+- A lista de Projetos responde mais rápido com muitos projetos.
+- A janela abre mais rápido, sem esperar a leitura do PATH do Windows.
+- Se o app ficar lento, o arquivo lentidao.log mostra onde; envie-o para pedir suporte.
+
 ## 1.0.0-rc.1
 
 - Pastas desconectadas continuam configuradas; uma pasta ilegível não interrompe a busca nas outras.

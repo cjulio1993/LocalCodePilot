@@ -6,6 +6,17 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ## [Não publicado]
 
+## [1.0.0-rc.2] - 2026-12-23
+
+### Corrigido
+
+- Com muitos projetos, a lista de Projetos travava a janela ("Não respondendo"): a cada quadro, cada projeto com Compose refazia o agrupamento dos containers de todos os projetos. O agrupamento passa a ser feito uma vez por quadro; com 200 projetos, o cálculo da lista caiu de 300 a 500 ms para cerca de 20 ms por quadro, num computador sem antivírus corporativo.
+- A janela abre sem esperar o PowerShell ler o PATH do Windows: a leitura passa para a busca de projetos, em segundo plano. Até ela terminar, o app usa o PATH com que foi aberto. A abertura medida caiu de 1,4 s para 0,3 s.
+
+### Adicionado
+
+- **Registro de lentidão**: quando um quadro da janela leva 500 ms ou mais, o app anota no arquivo `lentidao.log`, na pasta de configurações (no Windows, `%APPDATA%\LocalCodePilot`), o tempo de cada etapa. O arquivo guarda só tempos, nomes das etapas, a página e o número de projetos, sem caminhos, nomes de projetos nem logs, e não passa de 256 KB (mais uma cópia anterior).
+
 ## [1.0.0-rc.1] - 2026-12-23
 
 ### Alterado
@@ -481,7 +492,8 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 - Automação de release com pacote ZIP e arquivo de verificação SHA-256.
 - Etapa opcional de assinatura Authenticode por Microsoft Artifact Signing.
 
-[Não publicado]: https://github.com/cjulio1993/LocalCodePilot/compare/v1.0.0-rc.1...HEAD
+[Não publicado]: https://github.com/cjulio1993/LocalCodePilot/compare/v1.0.0-rc.2...HEAD
+[1.0.0-rc.2]: https://github.com/cjulio1993/LocalCodePilot/compare/v1.0.0-rc.1...v1.0.0-rc.2
 [1.0.0-rc.1]: https://github.com/cjulio1993/LocalCodePilot/compare/v1.0.0-beta.1...v1.0.0-rc.1
 [1.0.0-beta.1]: https://github.com/cjulio1993/LocalCodePilot/compare/v1.0.0-alpha.3...v1.0.0-beta.1
 [1.0.0-alpha.3]: https://github.com/cjulio1993/LocalCodePilot/compare/v1.0.0-alpha.2...v1.0.0-alpha.3

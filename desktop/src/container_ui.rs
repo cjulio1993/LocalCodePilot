@@ -11,8 +11,8 @@ use localcodepilot_core::compose_safety::{
     other_project_stop, recheck_other_project_stop,
 };
 use localcodepilot_core::container_groups::{
-    EnvironmentGroup, EnvironmentState, ProjectGroup, ServiceRow, ServiceState, StopScope,
-    group_containers,
+    ContainerOverview, EnvironmentGroup, EnvironmentState, ProjectGroup, ServiceRow, ServiceState,
+    StopScope, group_containers,
 };
 use localcodepilot_core::container_setup::{ContainerHostFacts, EngineGuidance, engine_guidance};
 use localcodepilot_core::containers::{
@@ -1804,7 +1804,7 @@ impl LocalCodePilot {
         }
     }
 
-    fn compose_name_map(&self) -> HashMap<PathBuf, ComposeName> {
+    pub(super) fn compose_name_map(&self) -> HashMap<PathBuf, ComposeName> {
         self.container_state
             .compose_names
             .iter()
@@ -1925,18 +1925,40 @@ impl LocalCodePilot {
     /// The stop a project card can confirm on its own: one environment up on one engine,
     /// allowed by the Compose checks, whose stop reaches at least one service.
     pub(super) fn card_container_stop(&self, root: &Path) -> Option<ContainerCommand> {
-        let catalog = self
-            .projects
+        let catalog = self.container_catalog();
+        let names = self.compose_name_map();
+        let overview = self.container_overview(&catalog, &names);
+        self.card_container_stop_in(&overview, root)
+    }
+
+    /// The projects as the container grouping takes them.
+    pub(super) fn container_catalog(&self) -> Vec<(&str, &Path)> {
+        self.projects
             .iter()
             .map(|project| (project.name.as_str(), project.path.as_path()))
-            .collect::<Vec<_>>();
-        let names = self.compose_name_map();
-        let overview = group_containers(
-            &catalog,
+            .collect()
+    }
+
+    /// The containers grouped by project and environment. Grouping looks at every project,
+    /// so a list builds it once and passes it to each row (T064).
+    pub(super) fn container_overview<'a>(
+        &'a self,
+        catalog: &[(&'a str, &'a Path)],
+        names: &'a HashMap<PathBuf, ComposeName>,
+    ) -> ContainerOverview<'a> {
+        group_containers(
+            catalog,
             &self.container_state.projects,
-            &names,
+            names,
             &self.container_state.runtime_containers,
-        );
+        )
+    }
+
+    pub(super) fn card_container_stop_in(
+        &self,
+        overview: &ContainerOverview,
+        root: &Path,
+    ) -> Option<ContainerCommand> {
         let group = overview
             .projects
             .iter()
@@ -1975,18 +1997,19 @@ impl LocalCodePilot {
     /// engine it would use; when that engine is stopped and the plan is safe, turn it on first
     /// and then start (T026).
     pub(super) fn card_container_start(&self, root: &Path) -> CardStart {
-        let catalog = self
-            .projects
-            .iter()
-            .map(|project| (project.name.as_str(), project.path.as_path()))
-            .collect::<Vec<_>>();
+        let catalog = self.container_catalog();
         let names = self.compose_name_map();
-        let overview = group_containers(
-            &catalog,
-            &self.container_state.projects,
-            &names,
-            &self.container_state.runtime_containers,
-        );
+        let overview = self.container_overview(&catalog, &names);
+        self.card_container_start_in(&overview, root, None)
+    }
+
+    /// `folders`: the distinguishing folders of the list, when the caller already has them.
+    pub(super) fn card_container_start_in(
+        &self,
+        overview: &ContainerOverview,
+        root: &Path,
+        folders: Option<&HashMap<PathBuf, String>>,
+    ) -> CardStart {
         let Some(group) = overview
             .projects
             .iter()
@@ -2048,7 +2071,14 @@ impl LocalCodePilot {
         CardStart::StartEngine {
             choices,
             // "loja (a\loja)" when another project has the same name (T039.01, CA-4).
-            context: match self.distinguishing_folders().remove(group.root) {
+            context: match folders
+                .and_then(|folders| folders.get(group.root).cloned())
+                .or_else(|| {
+                    folders
+                        .is_none()
+                        .then(|| self.distinguishing_folders().remove(group.root))
+                        .flatten()
+                }) {
                 Some(folder) => format!("{} ({folder})", group.name),
                 None => group.name.to_owned(),
             },

@@ -8,6 +8,7 @@ mod config;
 mod diagnostic_export;
 mod pages;
 mod secrets;
+mod slow_frames;
 mod storage;
 mod telemetry;
 mod theme;
@@ -23,6 +24,7 @@ fn app_icon() -> Option<egui::IconData> {
 }
 
 fn main() -> eframe::Result {
+    slow_frames::mark_launch();
     if let Some(exit_code) = updates::try_run_update_helper(update_window::show) {
         std::process::exit(exit_code);
     }
