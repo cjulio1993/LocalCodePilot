@@ -525,7 +525,8 @@ enum ProjectCardAction {
 }
 
 enum DiscoveryEvent {
-    Projects(Vec<Project>),
+    /// The projects, and the folders where the search stopped (T057).
+    Projects(Vec<Project>, Vec<PathBuf>),
     Processes(Vec<ProjectProcess>),
     Environments(HashMap<PathBuf, ProjectEnvironment>),
     Failed(String),
@@ -576,6 +577,11 @@ pub struct LocalCodePilot {
     search: String,
     notification: Option<Notification>,
     scan_roots: Vec<PathBuf>,
+    /// Folders where "Procurar também nas subpastas" was chosen (T057).
+    deep_scan_roots: Vec<PathBuf>,
+    /// Folders added by the person where the last search stopped, though their subfolders
+    /// hold other projects (T057).
+    stopped_roots: Vec<PathBuf>,
     scan_root_migration: Option<ScanRootMigration>,
     discovery: Option<Receiver<DiscoveryEvent>>,
     workspace_state: config::WorkspaceState,
@@ -616,7 +622,9 @@ impl LocalCodePilot {
         let (saved_roots, scan_root_migration) =
             migrate_scan_roots(loaded_roots, default_source.roots());
         let configured_roots = saved_roots.unwrap_or_else(|| default_source.roots().to_vec());
-        let source = FilesystemProjectSource::new(configured_roots);
+        let deep_scan_roots = config::load_deep_scan_roots();
+        let source =
+            FilesystemProjectSource::new(configured_roots).with_deep_roots(&deep_scan_roots);
         let scan_roots = source.roots().to_vec();
         let cached_projects = config::load_project_cache();
         let environment_path = refreshed_environment_path().ok();
@@ -732,6 +740,8 @@ impl LocalCodePilot {
                 None => Notification::new("Procurando projetos na máquina..."),
             }),
             scan_roots,
+            deep_scan_roots,
+            stopped_roots: Vec::new(),
             scan_root_migration,
             discovery: Some(receiver),
             workspace_state,
@@ -871,8 +881,9 @@ impl LocalCodePilot {
             return;
         };
         match receiver.try_recv() {
-            Ok(DiscoveryEvent::Projects(projects)) => {
+            Ok(DiscoveryEvent::Projects(projects, stopped)) => {
                 self.discovery_error = None;
+                self.stopped_roots = stopped;
                 self.notify(format!(
                     "{} projeto(s) encontrado(s) · atualizando diagnósticos...",
                     projects.len()
@@ -906,6 +917,37 @@ impl LocalCodePilot {
         }
     }
 
+    /// The search over the person's folders, with the choices of "Procurar também nas
+    /// subpastas" (T057).
+    fn project_source(&self) -> FilesystemProjectSource {
+        FilesystemProjectSource::new(self.scan_roots.clone()).with_deep_roots(&self.deep_scan_roots)
+    }
+
+    /// "Procurar também nas subpastas": remembered for this folder, then a new search.
+    fn search_subfolders_too(&mut self, ctx: &egui::Context, root: PathBuf) {
+        if self.managed.has_active_processes() || self.discovery.is_some() {
+            return;
+        }
+        if !self.deep_scan_roots.contains(&root) {
+            self.deep_scan_roots.push(root.clone());
+        }
+        self.stopped_roots.retain(|stopped| stopped != &root);
+        if let Err(error) = config::save_deep_scan_roots(&self.deep_scan_roots) {
+            self.notify(format!(
+                "Procurando nas subpastas, mas não foi possível salvar a escolha: {error}"
+            ));
+        } else {
+            self.notify("Procurando projetos nas subpastas...");
+        }
+        self.forget_database_tests();
+        self.discovery = Some(spawn_discovery(
+            self.project_source(),
+            self.environment_path.clone(),
+            self.workspace_state.custom_commands.clone(),
+            ctx.clone(),
+        ));
+    }
+
     fn refresh_projects(&mut self, ctx: &egui::Context) {
         if self.managed.has_active_processes() {
             self.notify("Pare os processos ativos antes de atualizar os projetos");
@@ -917,7 +959,7 @@ impl LocalCodePilot {
         self.notify("Atualizando a lista de projetos...");
         self.forget_database_tests();
         self.discovery = Some(spawn_discovery(
-            FilesystemProjectSource::new(self.scan_roots.clone()),
+            self.project_source(),
             self.environment_path.clone(),
             self.workspace_state.custom_commands.clone(),
             ctx.clone(),
@@ -941,7 +983,7 @@ impl LocalCodePilot {
         });
         self.forget_database_tests();
         self.discovery = Some(spawn_discovery(
-            FilesystemProjectSource::new(self.scan_roots.clone()),
+            self.project_source(),
             self.environment_path.clone(),
             self.workspace_state.custom_commands.clone(),
             ctx.clone(),
@@ -960,7 +1002,7 @@ impl LocalCodePilot {
         });
         self.forget_database_tests();
         self.discovery = Some(spawn_discovery(
-            FilesystemProjectSource::new(self.scan_roots.clone()),
+            self.project_source(),
             self.environment_path.clone(),
             self.workspace_state.custom_commands.clone(),
             ctx.clone(),
@@ -979,7 +1021,7 @@ impl LocalCodePilot {
         });
         self.forget_database_tests();
         self.discovery = Some(spawn_discovery(
-            FilesystemProjectSource::new(self.scan_roots.clone()),
+            self.project_source(),
             self.environment_path.clone(),
             self.workspace_state.custom_commands.clone(),
             ctx.clone(),
@@ -1114,6 +1156,30 @@ impl LocalCodePilot {
             if response.dismiss {
                 self.scan_root_migration = None;
             }
+        }
+        // Where the search stopped in a folder of the person's that is a project itself
+        // (T057, CA-3); the subfolders are searched only when the person asks.
+        let mut search_below = None;
+        for root in &self.stopped_roots {
+            ui.add_space(6.0);
+            let sentence = stopped_root_sentence(root);
+            let folder = format!("Pasta: {}", display_path(root));
+            let mut details = |ui: &mut egui::Ui| notice::detail_line(ui, &folder);
+            let response = notice::Notice::new(egui::Id::unique(("busca-parou", root)), &sentence)
+                .action(SEARCH_SUBFOLDERS, can_change_roots)
+                .show_response(
+                    ui,
+                    notice::NoticeParts {
+                        resolve: None,
+                        details: Some(&mut details),
+                    },
+                );
+            if response.action {
+                search_below = Some(root.clone());
+            }
+        }
+        if let Some(root) = search_below {
+            self.search_subfolders_too(ctx, root);
         }
         if toggle_roots {
             self.project_ui.show_roots = !self.project_ui.show_roots;
@@ -1343,18 +1409,19 @@ fn spawn_discovery(
             repaint.request_repaint();
             return;
         }
-        let service = DiscoveryService::new(source, ManifestRuntimeDetector);
-        let catalog = match service.discover() {
-            Ok(catalog) => catalog,
+        let scan = match source.scan() {
+            Ok(scan) => scan,
             Err(error) => {
                 let _ = sender.send(DiscoveryEvent::Failed(error.to_string()));
                 repaint.request_repaint();
                 return;
             }
         };
+        let service = DiscoveryService::new(FoundFolders(scan.projects), ManifestRuntimeDetector);
+        let Ok(catalog) = service.discover();
         let projects = catalog.into_projects();
         if sender
-            .send(DiscoveryEvent::Projects(projects.clone()))
+            .send(DiscoveryEvent::Projects(projects.clone(), scan.stopped))
             .is_err()
         {
             return;
@@ -1390,6 +1457,17 @@ fn spawn_discovery(
         repaint.request_repaint();
     });
     receiver
+}
+
+/// The folders a search already found, for the detectors (T057).
+struct FoundFolders(Vec<PathBuf>);
+
+impl localcodepilot_core::discovery::ProjectSource for FoundFolders {
+    type Error = std::convert::Infallible;
+
+    fn candidate_paths(&self) -> Result<Vec<PathBuf>, Self::Error> {
+        Ok(self.0.clone())
+    }
 }
 
 /// Detected commands of a project, then those the person defined for it.
@@ -1605,6 +1683,19 @@ fn project_count_text(count: usize) -> String {
     } else {
         format!("{count} projetos")
     }
+}
+
+pub(super) const SEARCH_SUBFOLDERS: &str = "Procurar também nas subpastas";
+
+/// T057: the folder by its name; the full path is in the notice's details.
+pub(crate) fn stopped_root_sentence(root: &Path) -> String {
+    let name = root
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| display_path(root));
+    format!(
+        "A busca parou em {name} porque ela foi reconhecida como projeto. Pode haver outros projetos nas subpastas."
+    )
 }
 
 fn scan_roots_text(count: usize) -> String {

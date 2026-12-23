@@ -82,7 +82,7 @@ const SECTIONS: &[HelpSection] = &[
         blocks: &[
             Block::Item(
                 "1. Encontre o projeto",
-                "confira as pastas examinadas; use Adicionar pasta se faltar uma.",
+                "confira as pastas examinadas; use Adicionar pasta se faltar uma. Uma pasta que é um projeto (com .git ou um arquivo como package.json) não tem as subpastas examinadas, para que as partes de um mesmo projeto não apareçam separadas; se houver outros projetos nelas, Projetos avisa e oferece Procurar também nas subpastas.",
             ),
             Block::Item("2. Confira o estado", "busque pelo nome ou use um filtro."),
             Block::Item(

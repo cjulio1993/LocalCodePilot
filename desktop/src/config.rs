@@ -9,6 +9,9 @@ use std::{
 
 const APPLICATION_DIRECTORY: &str = "LocalCodePilot";
 const SCAN_ROOTS_FILE: &str = "scan-roots.txt";
+/// Folders where "Procurar também nas subpastas" was chosen (T057). A file of its own, never
+/// filtered by what exists now: a folder that is away keeps its choice.
+const DEEP_SCAN_ROOTS_FILE: &str = "scan-roots-subpastas.txt";
 const PROJECT_CACHE_FILE: &str = "project-cache.json";
 const WORKSPACE_STATE_FILE: &str = "workspace-state.json";
 const WORKSPACE_SCHEMA_VERSION: u32 = 3;
@@ -320,6 +323,47 @@ pub fn save_scan_roots(roots: &[PathBuf]) -> io::Result<()> {
     })
 }
 
+/// The folders where the search also goes into the subfolders of a project (T057).
+pub fn load_deep_scan_roots() -> Vec<PathBuf> {
+    let Some(path) = config_directory().map(|folder| folder.join(DEEP_SCAN_ROOTS_FILE)) else {
+        return Vec::new();
+    };
+    storage::read(&path, |bytes| {
+        std::str::from_utf8(bytes)
+            .map(parse_saved_roots)
+            .map_err(|_| "o arquivo não é um texto UTF-8 válido".to_owned())
+    })
+    .split()
+    .0
+    .unwrap_or_default()
+}
+
+pub fn save_deep_scan_roots(roots: &[PathBuf]) -> io::Result<()> {
+    let path = config_directory()
+        .map(|folder| folder.join(DEEP_SCAN_ROOTS_FILE))
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "diretório de configuração do usuário não encontrado",
+            )
+        })?;
+    storage::write(&path, serialize_roots(roots).as_bytes(), |bytes| {
+        std::str::from_utf8(bytes).is_ok()
+    })
+}
+
+/// Every saved folder, existing now or not, once each.
+fn parse_saved_roots(contents: &str) -> Vec<PathBuf> {
+    let mut seen = HashSet::new();
+    contents
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(PathBuf::from)
+        .filter(|path| seen.insert(path.clone()))
+        .collect()
+}
+
 /// The cache is rebuilt by the project scan, so an unreadable one is only preserved, without
 /// a notice.
 pub fn load_project_cache() -> Vec<Project> {
@@ -598,6 +642,25 @@ mod tests {
             printed.len()
         );
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_deeper_search_choice_survives_a_folder_that_is_away() {
+        // T057: a disconnected drive keeps its "Procurar também nas subpastas" choice.
+        let roots = parse_saved_roots("X:\\fora\\Mono\n\nX:\\fora\\Mono\nY:\\outra\n");
+        assert_eq!(
+            roots,
+            vec![PathBuf::from("X:\\fora\\Mono"), PathBuf::from("Y:\\outra")]
+        );
+        assert_eq!(parse_saved_roots(&serialize_roots(&roots)), roots);
+    }
+
+    #[test]
+    fn the_stopped_search_names_the_folder() {
+        assert_eq!(
+            crate::app::stopped_root_sentence(Path::new("C:\\dev\\Mono")),
+            "A busca parou em Mono porque ela foi reconhecida como projeto. Pode haver outros projetos nas subpastas."
+        );
     }
 
     #[test]
