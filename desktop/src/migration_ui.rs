@@ -13,7 +13,11 @@ const MIGRATE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const MAX_LOG_LINES: usize = 2000;
 
 pub(super) const TITLE: &str = "Rodar as migrations deste projeto?";
-pub(super) const EXPLANATION: &str = "O banco está pronto, mas há migrations pendentes. O LocalCodePilot vai aplicá-las antes de iniciar o projeto. Elas podem alterar a estrutura e os dados do banco.";
+pub(super) const EXPLANATION: &str = "O banco de dados está pronto. Para concluir o início do projeto, é preciso rodar as migrations. Elas podem alterar a estrutura e os dados do banco.";
+/// The project's reason while the confirmation waits (T052, CA-1).
+pub(super) const AWAITING: &str = "Aguardando sua confirmação para rodar as migrations.";
+/// The project's reason after the confirmation was cancelled (T052, CA-3).
+pub(super) const CANCELLED: &str = "Início cancelado. O banco de dados continua rodando; nenhum serviço do projeto foi iniciado. Para continuar, selecione Iniciar.";
 pub(super) const RUNNING: &str = "Rodando as migrations do projeto...";
 pub(super) const SUCCEEDED: &str = "Migrations concluídas. Iniciando o projeto...";
 pub(super) const FAILED: &str =
@@ -175,11 +179,20 @@ pub(super) struct MigrationState {
     cleared: HashSet<PathBuf>,
     /// The last run failed: the card shows it until the next "Iniciar".
     pub failed: HashSet<PathBuf>,
+    /// The confirmation was cancelled: the card says so until the next "Iniciar" (T052).
+    pub cancelled: HashSet<PathBuf>,
     pub logs: HashMap<PathBuf, VecDeque<String>>,
     pub log_window: Option<PathBuf>,
 }
 
 impl MigrationState {
+    /// The confirmation for this project is open: the start waits for it (T052, CA-1).
+    pub fn awaiting(&self, project: &Path) -> bool {
+        self.confirmation
+            .as_ref()
+            .is_some_and(|request| request.project == project)
+    }
+
     pub fn step(&self, project: &Path) -> Option<String> {
         self.jobs.get(project).map(|job| {
             if job.running {
@@ -303,6 +316,7 @@ impl LocalCodePilot {
             return MigrationGate::Proceed;
         };
         self.migrations.failed.remove(project);
+        self.migrations.cancelled.remove(project);
         let (sender, receiver) = mpsc::channel();
         let path = self.environment_path.clone();
         let directory = project.to_path_buf();
@@ -496,7 +510,7 @@ impl LocalCodePilot {
                     });
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    let not_now = ui.button("Agora não");
+                    let not_now = ui.button("Cancelar");
                     focus_once(ui, &not_now);
                     if not_now.clicked() {
                         cancel = true;
@@ -533,6 +547,10 @@ impl LocalCodePilot {
             self.run_migrations(&request.project, root_ui.ctx());
         } else if !cancel && open {
             self.migrations.confirmation = Some(request);
+        } else {
+            // Cancelar, Esc or the window's X: the database stays on, nothing of the project
+            // started, and the card says so until the next "Iniciar" (T052, CA-3).
+            self.migrations.cancelled.insert(request.project.clone());
         }
     }
 

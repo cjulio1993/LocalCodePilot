@@ -14,6 +14,13 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
   - o botão que abre os detalhes técnicos passa a se chamar **Detalhes**;
   - sem comando de início identificado, **O que roda** diz "Não encontramos um comando para iniciar este projeto." e oferece **Definir comando de início**;
   - em Projetos, um filtro sem resultado oferece **Mostrar todos**, e uma busca sem resultado diz "Nada encontrado para esta busca." e oferece **Limpar busca**. Os dois só mudam a visão, sem apagar projetos nem preferências.
+- Primeira execução mais clara:
+  - com a confirmação das migrations aberta, o projeto fica **Iniciando**, com "Aguardando sua confirmação para rodar as migrations.", em vez de parecer parado. A janela explica que o banco está pronto e que as migrations concluem o início, e o botão **Agora não** passa a se chamar **Cancelar**;
+  - cancelar (pelo botão, por Esc ou fechando a janela) deixa o projeto **Parado**, com "Início cancelado. O banco de dados continua rodando; nenhum serviço do projeto foi iniciado. Para continuar, selecione Iniciar.";
+  - durante o download e o preparo, a linha em **Banco de dados** mostra a etapa, em vez de dizer que o banco não está rodando;
+  - enquanto o projeto inicia, **Parar o banco de dados** sai da seção Banco de dados e fica em **Detalhes técnicos**, com a mesma proteção;
+  - o indicador de **Iniciando** ficou maior, e o leitor de tela diz a etapa ("Iniciando: …");
+  - com vários serviços, **Ver logs** do Resumo abre o serviço que serve o site.
 
 ## [1.0.0-beta.1] - 2026-12-23
 

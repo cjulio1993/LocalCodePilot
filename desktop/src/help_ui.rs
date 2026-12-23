@@ -237,7 +237,7 @@ const SECTIONS: &[HelpSection] = &[
             ),
             Block::Item(
                 "Migrations",
-                "Iniciar prepara o banco do projeto quando necessário. Se houver migrations pendentes que o LocalCodePilot reconhece, ele mostra o que será executado e pede sua confirmação antes de aplicá-las. O projeto só inicia depois que essa etapa termina com sucesso. O comando exato fica em Detalhes técnicos; em caso de falha, use Ver logs. Por enquanto, o LocalCodePilot reconhece as migrations de projetos Laravel com banco neste computador ou SQLite dentro do projeto.",
+                "Iniciar prepara o banco do projeto quando necessário. Se houver migrations pendentes que o LocalCodePilot reconhece, ele mostra o que será executado e pede sua confirmação antes de aplicá-las; enquanto essa janela está aberta, o projeto aparece como Iniciando. Cancelar, Esc ou fechar a janela deixa o projeto Parado, com o banco rodando e nenhum serviço iniciado; para continuar, selecione Iniciar. O projeto só inicia depois que essa etapa termina com sucesso. O comando exato fica em Detalhes técnicos; em caso de falha, use Ver logs. Por enquanto, o LocalCodePilot reconhece as migrations de projetos Laravel com banco neste computador ou SQLite dentro do projeto.",
             ),
             Block::Item(
                 "Alterar dados de conexão",
