@@ -8,7 +8,7 @@
 >
 > Click **Start** and your project is up. No commands to remember, no ports to hunt, no terminal to open.
 
-**Beta pública / public beta.** O LocalCodePilot está pronto para o uso diário no Windows e ainda pode mudar antes da versão 1.0.
+**Beta pública para Windows / public beta for Windows.** Recursos e comportamento ainda podem mudar antes da versão 1.0. / Features and behavior may still change before 1.0.
 
 [Português](#português) · [English](#english)
 
