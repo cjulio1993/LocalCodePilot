@@ -382,7 +382,7 @@ impl LocalCodePilot {
         let mut confirm = false;
         let mut cancel = false;
         let window_height = (root_ui.max_rect().height() - 64.0).max(120.0);
-        egui::Window::new(plan_window_title(&plan))
+        components::centered_dialog(egui::Window::new(plan_window_title(&plan)))
             .id(egui::Id::unique(("environment-plan", &plan.project_path)))
             .open(&mut open)
             .default_width(620.0)
@@ -526,7 +526,7 @@ impl LocalCodePilot {
         let mut apply = false;
         let mut close = false;
 
-        egui::Window::new("Migração segura do Laravel")
+        components::centered_dialog(egui::Window::new("Migração segura do Laravel"))
             .id(egui::Id::unique("laravel-migration"))
             .open(&mut open)
             .default_size([720.0, 520.0])

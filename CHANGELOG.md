@@ -30,6 +30,8 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ### Corrigido
 
+- As janelas de confirmação e de plano (**Iniciar este projeto?**, **Liberar porta ocupada**, instalar dependências e migração segura do Laravel) abrem no centro do app, como as demais (#234). Os terminais e os logs das migrations também abrem centralizados, continuam móveis e não passam mais da borda de baixo numa janela pequena: os botões e as possíveis soluções ficam sempre visíveis.
+
 - Uma pasta que não pode ser lida não interrompe mais a busca inteira (#234): a busca continua nas outras pastas e **Projetos** avisa "Não foi possível examinar {n} pastas. A lista de projetos pode estar incompleta.", com os caminhos em **Detalhes**. Pastas sem permissão (como as protegidas do sistema) continuam ignoradas sem aviso.
 
 - Num sistema sem IPv6, as portas livres não aparecem mais como ocupadas (#234): antes, os projetos com porta conhecida não iniciavam e mostravam "Outro programa está usando a porta". Agora a verificação usa só o endereço IPv4 quando o IPv6 não existe.

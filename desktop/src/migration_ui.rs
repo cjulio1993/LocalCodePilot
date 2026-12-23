@@ -565,20 +565,23 @@ impl LocalCodePilot {
             .find(|candidate| candidate.path == project)
             .map_or_else(String::new, |candidate| candidate.name.clone());
         let mut open = true;
-        egui::Window::new(format!("Logs das migrations · {name}"))
-            .id(egui::Id::unique("migration-logs"))
-            .open(&mut open)
-            .default_width(640.0)
-            .show(ctx, |ui| {
-                egui::ScrollArea::vertical()
-                    .max_height(360.0)
-                    .stick_to_bottom(true)
-                    .show(ui, |ui| {
-                        for line in self.migrations.logs.get(&project).into_iter().flatten() {
-                            ui.label(RichText::new(line).monospace().size(12.0));
-                        }
-                    });
-            });
+        components::opens_centered(
+            egui::Window::new(format!("Logs das migrations · {name}")),
+            ctx,
+            egui::vec2(640.0, 460.0),
+        )
+        .id(egui::Id::unique("migration-logs"))
+        .open(&mut open)
+        .show(ctx, |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(360.0)
+                .stick_to_bottom(true)
+                .show(ui, |ui| {
+                    for line in self.migrations.logs.get(&project).into_iter().flatten() {
+                        ui.label(RichText::new(line).monospace().size(12.0));
+                    }
+                });
+        });
         if !open {
             self.migrations.log_window = None;
         }

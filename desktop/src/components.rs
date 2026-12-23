@@ -271,3 +271,92 @@ pub(super) fn button_row<R>(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut eg
     })
     .inner
 }
+
+/// A confirmation or a plan opens in the middle of the app and stays there, like the other
+/// confirmations (#234).
+pub(super) fn centered_dialog(window: egui::Window<'_>) -> egui::Window<'_> {
+    window.anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+}
+
+/// A terminal or a log opens in the middle of the app at `size`, never larger than the app,
+/// and the person can still move it (#234).
+pub(super) fn opens_centered<'a>(
+    window: egui::Window<'a>,
+    ctx: &egui::Context,
+    size: egui::Vec2,
+) -> egui::Window<'a> {
+    let area = ctx.content_rect();
+    // A log that fills the space it is given would otherwise grow past the bottom edge and
+    // hide the window's buttons.
+    window
+        .default_rect(centered_rect(area, size))
+        .max_size(area.size() - egui::vec2(24.0, 48.0))
+}
+
+/// `size` in the middle of `area`, with room left for the title bar and the edges.
+fn centered_rect(area: egui::Rect, size: egui::Vec2) -> egui::Rect {
+    let size = size
+        .min(area.size() - egui::vec2(48.0, 96.0))
+        .max(egui::vec2(240.0, 160.0));
+    egui::Rect::from_center_size(area.center(), size)
+}
+
+#[cfg(test)]
+mod window_position_tests {
+    use super::*;
+
+    fn rect_of(
+        place: impl Fn(egui::Window<'static>, &egui::Context) -> egui::Window<'static>,
+    ) -> egui::Rect {
+        let ctx = egui::Context::default();
+        let mut rect = egui::Rect::NOTHING;
+        for _ in 0..3 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1000.0, 800.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    let window = place(egui::Window::new("Iniciar este projeto?"), ui.ctx())
+                        .default_width(400.0);
+                    if let Some(shown) = window.show(ui.ctx(), |ui| {
+                        ui.label("conteúdo");
+                    }) {
+                        rect = shown.response.rect;
+                    }
+                },
+            );
+            output.textures_delta.clear();
+        }
+        rect
+    }
+
+    #[test]
+    fn confirmations_and_terminals_open_in_the_middle_of_the_app() {
+        // A confirmation keeps its middle on the middle of the app, whatever its height.
+        let confirmation = rect_of(|window, _| centered_dialog(window)).center();
+        assert!(
+            (confirmation.x - 500.0).abs() < 2.0 && (confirmation.y - 400.0).abs() < 2.0,
+            "{confirmation:?}"
+        );
+        // A terminal starts as a 400×300 rectangle in the middle of the 1000×800 app.
+        let terminal = rect_of(|window, ctx| {
+            opens_centered(window, ctx, egui::vec2(400.0, 300.0)).resizable(true)
+        });
+        assert!(
+            (terminal.min - egui::pos2(300.0, 250.0)).length() < 2.0,
+            "{terminal:?}"
+        );
+    }
+
+    #[test]
+    fn a_terminal_never_opens_larger_than_a_small_app() {
+        let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(700.0, 500.0));
+        let rect = centered_rect(area, egui::vec2(860.0, 560.0));
+        assert!(area.contains_rect(rect), "{rect:?}");
+        assert_eq!(rect.center(), area.center());
+    }
+}
