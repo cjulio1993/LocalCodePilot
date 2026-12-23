@@ -81,7 +81,13 @@ impl LocalCodePilot {
             .map(|process| process.id.clone())
     }
 
-    pub(in crate::app) fn project_page(&mut self, ui: &mut egui::Ui) {
+    /// The page of the open project, or the part `part` names: with a tall enough window the
+    /// header (back link and Resumo) stays above the scrolling area, so the name, the state
+    /// and the main action stay in view (T051, CA-2).
+    pub(in crate::app) fn project_page(&mut self, ui: &mut egui::Ui, part: PagePart) {
+        if part == PagePart::Header && self.open_project_entry().is_none() {
+            return;
+        }
         let Some(project) = self
             .open_project
             .as_ref()
@@ -105,54 +111,28 @@ impl LocalCodePilot {
         let summary = self.project_summary(&project);
         let folder = self.distinguishing_folders().remove(&project.path);
         let mut action = None;
-
-        let back = format!("{CARET_LEFT}  Projetos");
-        let back = announced(ui.link(&back), egui::Role::Link, "Voltar para Projetos");
-        if ui
-            .ctx()
-            .data_mut(|data| data.remove_temp::<bool>(focus_page_key()))
-            == Some(true)
-        {
-            back.request_focus();
-        }
-        if back.clicked() {
-            // Back on the list, the keyboard returns to this project's name.
-            let path = project.path.clone();
-            ui.ctx()
-                .data_mut(|data| data.insert_temp(return_focus_key(), path));
-            self.page = Page::Projects;
-        }
-        ui.add_space(4.0);
-        page_section(ui, "Resumo");
-        // A project with a problem leads to the answer in the Help (T039.04, CA-11).
-        let mut help = false;
         let log_target = self.project_log_target(&project.path);
         let logs_label = log_target
             .as_deref()
             .map(|id| self.logs_label(&project.path, id));
-        let header = self.project_header(
-            ui,
-            &project,
-            &summary,
-            folder.as_deref(),
-            log_target.as_deref().zip(logs_label.as_deref()),
-            &mut action,
-        );
-        if let Some(id) = header.logs {
-            self.managed.terminal = Some(id);
+
+        if part != PagePart::Body
+            && self.project_page_top(
+                ui,
+                &project,
+                &summary,
+                folder.as_deref(),
+                log_target.as_deref().zip(logs_label.as_deref()),
+                part == PagePart::Header,
+                &mut action,
+            )
+        {
+            return;
         }
-        if header.retest {
-            self.retest_database(&project.path);
-        }
-        if summary.state == ProjectState::Problem {
-            let label = "Ajuda: o que fazer com um projeto com problema";
-            if announced(ui.link(label), egui::Role::Link, label).clicked() {
-                help = true;
+        if part == PagePart::Header {
+            if let Some(action) = action {
+                self.apply_project_action(ui.ctx(), action);
             }
-        }
-        if help {
-            let now = ui.input(|input| input.time);
-            self.open_help_for_problem(now);
             return;
         }
 
@@ -175,12 +155,15 @@ impl LocalCodePilot {
             self.volume_confirmation_dialog(ui.ctx());
         }
         if !has_processes && !uses_containers {
-            empty_hint(
-                ui,
-                "O LocalCodePilot não encontrou como iniciar este projeto. Defina o comando de início em Detalhes técnicos.",
-            );
+            // The cause in plain words and the way out, not only where it is (T051, CA-6).
+            components::button_row(ui, |ui| {
+                empty_hint(ui, "Não encontramos um comando para iniciar este projeto.");
+                let label = "Definir comando de início";
+                if announced(ui.button(label), egui::Role::Button, label).clicked() {
+                    action = Some(ProjectCardAction::DefineCommand(project.path.clone()));
+                }
+            });
         }
-
         self.project_database_section(ui, &project, &summary, &mut action);
 
         page_section(ui, "Logs");
@@ -245,7 +228,71 @@ impl LocalCodePilot {
         }
     }
 
+    /// The open project, when it is still in the list.
+    fn open_project_entry(&self) -> Option<&Project> {
+        self.open_project
+            .as_ref()
+            .and_then(|path| self.projects.iter().find(|project| project.path == *path))
+    }
+
+    /// The back link, "Resumo" and the header card, with what they ask for. True when the
+    /// page gave way to the Help, so nothing else is drawn this frame.
+    #[allow(clippy::too_many_arguments)]
+    fn project_page_top(
+        &mut self,
+        ui: &mut egui::Ui,
+        project: &Project,
+        summary: &ProjectSummary,
+        folder: Option<&str>,
+        logs: Option<(&str, &str)>,
+        fixed: bool,
+        action: &mut Option<ProjectCardAction>,
+    ) -> bool {
+        let back = format!("{CARET_LEFT}  Projetos");
+        let back = announced(ui.link(&back), egui::Role::Link, "Voltar para Projetos");
+        if ui
+            .ctx()
+            .data_mut(|data| data.remove_temp::<bool>(focus_page_key()))
+            == Some(true)
+        {
+            back.request_focus();
+        }
+        if back.clicked() {
+            // Back on the list, the keyboard returns to this project's name.
+            let path = project.path.clone();
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(return_focus_key(), path));
+            self.page = Page::Projects;
+        }
+        ui.add_space(4.0);
+        page_section(ui, "Resumo");
+        // A project with a problem leads to the answer in the Help (T039.04, CA-11).
+        let mut help = false;
+        let header = self.project_header(ui, project, summary, folder, logs, fixed, action);
+        if let Some(id) = header.logs {
+            self.managed.terminal = Some(id);
+        }
+        if header.retest {
+            self.retest_database(&project.path);
+        }
+        if summary.state == ProjectState::Problem {
+            let label = "Ajuda: o que fazer com um projeto com problema";
+            if announced(ui.link(label), egui::Role::Link, label).clicked() {
+                help = true;
+            }
+        }
+        if help {
+            let now = ui.input(|input| input.time);
+            self.open_help_for_problem(now);
+            return true;
+        }
+        false
+    }
+
     /// Name, type, folder, state, the reason and the actions: what the card says, larger.
+    /// `fixed`: the card stays above the scrolling area, so a long reason takes at most two
+    /// lines (the whole sentence on hover and for screen readers).
+    #[allow(clippy::too_many_arguments)]
     fn project_header(
         &self,
         ui: &mut egui::Ui,
@@ -253,6 +300,7 @@ impl LocalCodePilot {
         summary: &ProjectSummary,
         folder: Option<&str>,
         logs: Option<(&str, &str)>,
+        fixed: bool,
         action: &mut Option<ProjectCardAction>,
     ) -> HeaderRequests {
         let mut requests = HeaderRequests::default();
@@ -325,7 +373,7 @@ impl LocalCodePilot {
                     }
                 });
                 if let Some(reason) = &summary.reason {
-                    ui.add(egui::Label::new(RichText::new(reason).size(theme::TEXT_BODY)).wrap());
+                    header_reason(ui, reason, fixed);
                 }
                 ui.add_space(10.0);
                 ui.horizontal_wrapped(|ui| {
@@ -333,12 +381,20 @@ impl LocalCodePilot {
                     // the server refused the project, test again (T039.01, CA-1). The page never
                     // leaves only "Abrir no VS Code".
                     if matches!(summary.primary, PrimaryAction::Details) {
-                        let label = "Ver detalhes técnicos";
+                        // "Detalhes", the fixed word; the screen reader says where it leads,
+                        // unlike "Detalhes" in the list, which opens this page (T051).
+                        let label = "Detalhes";
                         let button =
                             egui::Button::new(RichText::new(label).color(Color32::WHITE).strong())
                                 .fill(theme::PRIMARY_FILL)
                                 .min_size(egui::vec2(140.0, 32.0));
-                        if announced(ui.add(button), egui::Role::Button, label).clicked() {
+                        if announced(
+                            ui.add(button),
+                            egui::Role::Button,
+                            "Detalhes técnicos do projeto",
+                        )
+                        .clicked()
+                        {
                             notice::reveal(ui.ctx(), technical_key(&project.path));
                         }
                         if can_retest
@@ -612,4 +668,43 @@ mod tests {
             &[server(None)]
         ));
     }
+}
+
+/// Which part of the project's page to draw (T051, CA-2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) enum PagePart {
+    /// The whole page in the scrolling area: a short window, where a fixed header would take
+    /// half of it.
+    All,
+    /// The back link and the Resumo card, above the scrolling area.
+    Header,
+    /// Everything below the header, inside the scrolling area.
+    Body,
+}
+
+/// The least window height (in points, inside the margins) where the header stays fixed.
+pub(in crate::app) const FIXED_HEADER_MIN_HEIGHT: f32 = 560.0;
+
+/// The reason in the header: whole in the scrolling page; at most two lines when the header
+/// is fixed, ending in "…", with the whole sentence on hover and for screen readers.
+fn header_reason(ui: &mut egui::Ui, reason: &str, fixed: bool) {
+    if !fixed {
+        ui.add(egui::Label::new(RichText::new(reason).size(theme::TEXT_BODY)).wrap());
+        return;
+    }
+    let mut job = egui::text::LayoutJob::simple(
+        reason.to_owned(),
+        egui::FontId::proportional(theme::TEXT_BODY),
+        theme::TEXT,
+        ui.available_width(),
+    );
+    job.wrap.max_rows = 2;
+    job.wrap.overflow_character = Some('…');
+    let galley = ui.ctx().fonts_mut(|fonts| fonts.layout_job(job));
+    let elided = galley.elided;
+    let mut response = ui.add(egui::Label::new(galley));
+    if elided {
+        response = response.on_hover_text(reason);
+    }
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, reason));
 }

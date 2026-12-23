@@ -1211,10 +1211,25 @@ impl LocalCodePilot {
             .show(root_ui, |ui| {
                 self.show_update_banner(ui);
                 self.config_recovery_banner(ui);
+                // The project's name, state and main action stay in view while its page
+                // scrolls, unless the window is too short for that (T051, CA-2).
+                let fixed_header = self.page == Page::Project
+                    && ui.available_height() >= project_ui::FIXED_HEADER_MIN_HEIGHT;
+                if fixed_header {
+                    self.project_page(ui, project_ui::PagePart::Header);
+                    ui.add_space(8.0);
+                }
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     match self.page {
                         Page::Projects => self.projects_page(&ctx, ui),
-                        Page::Project => self.project_page(ui),
+                        Page::Project => self.project_page(
+                            ui,
+                            if fixed_header {
+                                project_ui::PagePart::Body
+                            } else {
+                                project_ui::PagePart::All
+                            },
+                        ),
                         Page::Settings => self.settings_page(ui),
                         Page::Environment => self.environment_page(ui),
                         Page::Help => self.help_page(ui),

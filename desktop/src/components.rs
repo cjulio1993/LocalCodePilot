@@ -259,3 +259,15 @@ impl Confirmation<'_> {
         choice
     }
 }
+
+/// A wrapping row whose height is a button's, so a sentence and the buttons after it share
+/// one centre line (T051: an empty list's sentence next to "Mostrar todos").
+pub(super) fn button_row<R>(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.scope(|ui| {
+        let height =
+            ui.spacing().button_padding.y * 2.0 + ui.text_style_height(&egui::TextStyle::Button);
+        ui.spacing_mut().interact_size.y = ui.spacing().interact_size.y.max(height);
+        ui.horizontal_wrapped(add_contents).inner
+    })
+    .inner
+}

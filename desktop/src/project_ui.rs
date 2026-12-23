@@ -6,6 +6,7 @@ use egui_phosphor::regular::{STOP, WARNING_CIRCLE};
 
 #[path = "project_page_ui.rs"]
 mod project_page;
+pub(super) use project_page::{FIXED_HEADER_MIN_HEIGHT, PagePart};
 
 /// Execution state shown to the user. HTTP availability is reported separately.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -665,7 +666,7 @@ fn decide(facts: &ProjectFacts<'_>) -> ProjectSummary {
         return summary(
             DiagnosticRule::Ready,
             ProjectState::Stopped,
-            None,
+            Some("Pronto para iniciar.".into()),
             PrimaryAction::Start,
         );
     }
@@ -1358,7 +1359,8 @@ impl LocalCodePilot {
             .filter(|(_, summary)| filter.matches(summary.state))
             .collect::<Vec<_>>();
         if visible.is_empty() {
-            let text = if self.search.trim().is_empty() {
+            let searching = !self.search.trim().is_empty();
+            let text = if !searching {
                 "Nenhum projeto neste filtro.".to_owned()
             } else if let Some(engine) = self.engine_not_running() {
                 // A stopped engine shows no containers: say so instead of "nothing exists".
@@ -1366,9 +1368,34 @@ impl LocalCodePilot {
                     "Nada encontrado. O {engine} não está rodando, então os containers dele não entram na busca."
                 )
             } else {
-                "Nenhum projeto, serviço, porta ou container encontrado.".to_owned()
+                "Nada encontrado para esta busca.".to_owned()
             };
-            empty_hint(ui, &text);
+            // An empty result says how to get the list back (T051, CA-4): clearing the search
+            // or the filter changes only the view, never the projects or other preferences.
+            components::button_row(ui, |ui| {
+                empty_hint(ui, &text);
+                if searching
+                    && announced(
+                        ui.button("Limpar busca"),
+                        egui::Role::Button,
+                        "Limpar busca",
+                    )
+                    .clicked()
+                {
+                    self.search.clear();
+                }
+                if filter != ProjectFilter::All
+                    && announced(
+                        ui.button("Mostrar todos"),
+                        egui::Role::Button,
+                        "Mostrar todos",
+                    )
+                    .clicked()
+                {
+                    self.workspace_state.project_filter = ProjectFilter::All.key().to_owned();
+                    self.workspace_dirty = true;
+                }
+            });
             return;
         }
         let query = self.search.trim().to_lowercase();
@@ -2899,7 +2926,7 @@ mod tests {
         let summary = summarize_project(&facts(&environment));
         assert_eq!(summary.state, ProjectState::Stopped);
         assert_eq!(summary.primary, PrimaryAction::Start);
-        assert_eq!(summary.reason, None);
+        assert_eq!(summary.reason.as_deref(), Some("Pronto para iniciar."));
 
         let empty = ProjectEnvironment::default();
         let summary = summarize_project(&facts(&empty));

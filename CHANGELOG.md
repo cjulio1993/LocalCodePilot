@@ -6,6 +6,15 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ## [Não publicado]
 
+### Alterado
+
+- Estados mais claros:
+  - um projeto parado e pronto mostra o motivo **Pronto para iniciar.**, ao lado de **Iniciar**;
+  - na página do projeto, o **Resumo** (nome, estado, motivo e ação principal) fica fixo no topo enquanto o resto rola. Em janelas baixas, ele rola junto. Com o Resumo fixo, um motivo longo ocupa até duas linhas, e a frase inteira aparece ao passar o mouse;
+  - o botão que abre os detalhes técnicos passa a se chamar **Detalhes**;
+  - sem comando de início identificado, **O que roda** diz "Não encontramos um comando para iniciar este projeto." e oferece **Definir comando de início**;
+  - em Projetos, um filtro sem resultado oferece **Mostrar todos**, e uma busca sem resultado diz "Nada encontrado para esta busca." e oferece **Limpar busca**. Os dois só mudam a visão, sem apagar projetos nem preferências.
+
 ## [1.0.0-beta.1] - 2026-12-23
 
 ### Alterado
