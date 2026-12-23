@@ -1,4 +1,4 @@
-//! "O que roda": the processes of the open project, their terminal and the confirmations
+﻿//! "O que roda": the processes of the open project, their terminal and the confirmations
 //! of its actions (free the port, clear the history), plus the dependency terminal.
 
 use super::*;
@@ -20,7 +20,7 @@ impl LocalCodePilot {
         let mut cancel = false;
         let mut confirm = false;
 
-        egui::Window::new("Liberar porta ocupada")
+        components::centered_dialog(egui::Window::new("Liberar porta ocupada"))
             .id(egui::Id::unique("port-termination-confirmation"))
             .open(&mut open)
             .collapsible(false)
@@ -162,10 +162,10 @@ impl LocalCodePilot {
         let mut stop_process = false;
         let mut restart_process = false;
 
-        egui::Window::new(format!("{TERMINAL}  Terminal · {}", process.name))
+        let window = egui::Window::new(format!("{TERMINAL}  Terminal · {}", process.name));
+        components::opens_centered(window, root_ui.ctx(), egui::vec2(820.0, 520.0))
             .id(egui::Id::unique("process-terminal"))
             .open(&mut open)
-            .default_size([820.0, 520.0])
             .min_size([480.0, 300.0])
             .resizable(true)
             .collapsible(false)
@@ -235,15 +235,18 @@ impl LocalCodePilot {
                         });
                 }
                 ui.add_space(8.0);
+                // The log leaves room for the buttons below it, even in a small window (#234).
+                let log_height = (ui.available_height() - 72.0).max(120.0);
                 Frame::new()
                     .fill(Color32::from_rgb(7, 10, 15))
                     .stroke(Stroke::new(1.0, Color32::from_rgb(39, 48, 64)))
                     .corner_radius(6)
                     .inner_margin(Margin::same(12))
                     .show(ui, |ui| {
-                        ui.set_min_height(350.0);
+                        ui.set_min_height(log_height.min(350.0));
                         egui::ScrollArea::both()
                             .auto_shrink([false, false])
+                            .max_height(log_height)
                             .stick_to_bottom(true)
                             .show(ui, |ui| {
                                 if logs.is_empty() {
@@ -330,10 +333,10 @@ impl LocalCodePilot {
         let mut cancel_installation = false;
         let mut prepare_migration = false;
 
-        egui::Window::new(format!("{TERMINAL}  {} · {project_name}", verb.action()))
+        let window = egui::Window::new(format!("{TERMINAL}  {} · {project_name}", verb.action()));
+        components::opens_centered(window, root_ui.ctx(), egui::vec2(860.0, 560.0))
             .id(egui::Id::unique(("dependency-terminal", &project_path)))
             .open(&mut open)
-            .default_size([860.0, 560.0])
             .min_size([500.0, 340.0])
             .resizable(true)
             .collapsible(false)
@@ -370,15 +373,24 @@ impl LocalCodePilot {
                         .size(10.0),
                 );
                 ui.add_space(8.0);
+                // The log leaves room for the suggestions and the buttons below it, so a
+                // failure never pushes them out of the window (#234).
+                let below = if matches!(&status, DependencyInstallStatus::Failed { .. }) {
+                    190.0
+                } else {
+                    72.0
+                };
+                let log_height = (ui.available_height() - below).max(160.0);
                 Frame::new()
                     .fill(Color32::from_rgb(7, 10, 15))
                     .stroke(Stroke::new(1.0, Color32::from_rgb(39, 48, 64)))
                     .corner_radius(6)
                     .inner_margin(Margin::same(12))
                     .show(ui, |ui| {
-                        ui.set_min_height(330.0);
+                        ui.set_min_height(log_height.min(330.0));
                         egui::ScrollArea::both()
                             .auto_shrink([false, false])
+                            .max_height(log_height)
                             .stick_to_bottom(true)
                             .show(ui, |ui| {
                                 if logs.is_empty() {

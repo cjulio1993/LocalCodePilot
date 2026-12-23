@@ -215,7 +215,7 @@ pub(super) fn show(
     let mut decision = None;
     let mut open = true;
     let window_height = (root_ui.max_rect().height() - 64.0).max(160.0);
-    let shown = egui::Window::new("Iniciar este projeto?")
+    let shown = components::centered_dialog(egui::Window::new("Iniciar este projeto?"))
         .id(egui::Id::unique((
             "command-confirmation",
             &confirmation.project_path,
