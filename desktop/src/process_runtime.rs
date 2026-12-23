@@ -683,6 +683,9 @@ impl LocalCodePilot {
             .managed
             .processes
             .iter()
+            // Only a running process is checked; looking up every process's project in every
+            // frame was slow with thousands of projects (T066).
+            .filter(|process| self.managed.running.contains_key(&process.id))
             .filter(|process| {
                 self.projects
                     .iter()

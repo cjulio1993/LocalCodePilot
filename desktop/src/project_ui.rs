@@ -3,6 +3,7 @@
 
 use super::*;
 use egui_phosphor::regular::{STOP, WARNING_CIRCLE};
+use localcodepilot_core::containers::{FolderKey, RuntimeContainer};
 
 #[path = "project_page_ui.rs"]
 mod project_page;
@@ -1002,7 +1003,33 @@ impl LocalCodePilot {
         let catalog = self.container_catalog();
         let names = self.compose_name_map();
         let overview = self.container_overview(&catalog, &names);
-        self.project_summary_in(project, &overview, None)
+        self.project_summary_in(project, &overview, None, None)
+    }
+
+    /// What every row of a list looks up, built once per frame: the processes of each project
+    /// and the folders of the running containers. Searching them for each row made the list
+    /// take over a second per frame with 3,000 projects (T066).
+    fn summary_index(&self) -> SummaryIndex<'_> {
+        let mut processes: HashMap<&Path, Vec<&ProjectProcess>> = HashMap::new();
+        for process in &self.managed.processes {
+            processes
+                .entry(process.project_path.as_path())
+                .or_default()
+                .push(process);
+        }
+        let running_containers = self
+            .runtime_containers()
+            .iter()
+            .filter(|container| container.state.eq_ignore_ascii_case("running"))
+            .filter_map(|container| {
+                let folder = container.project_directory.as_deref()?;
+                Some((FolderKey::of(folder), container))
+            })
+            .collect();
+        SummaryIndex {
+            processes,
+            running_containers,
+        }
     }
 
     /// The summary with the container grouping (and the distinguishing folders) the list
@@ -1012,18 +1039,26 @@ impl LocalCodePilot {
         project: &Project,
         overview: &localcodepilot_core::container_groups::ContainerOverview,
         folders: Option<&HashMap<PathBuf, String>>,
+        index: Option<&SummaryIndex>,
     ) -> ProjectSummary {
         let fallback = ProjectEnvironment::default();
         let environment = self
             .project_environments
             .get(&project.path)
             .unwrap_or(&fallback);
-        let processes = self
-            .managed
-            .processes
-            .iter()
-            .filter(|process| process.project_path == project.path)
-            .collect::<Vec<_>>();
+        let processes = match index {
+            Some(index) => index
+                .processes
+                .get(project.path.as_path())
+                .cloned()
+                .unwrap_or_default(),
+            None => self
+                .managed
+                .processes
+                .iter()
+                .filter(|process| process.project_path == project.path)
+                .collect::<Vec<_>>(),
+        };
         let application_url = processes
             .iter()
             .filter(|process| process.state == ProcessState::Running)
@@ -1048,7 +1083,10 @@ impl LocalCodePilot {
             .iter()
             .filter_map(|process| self.managed.running.get(&process.id))
             .find_map(|running| running.http_health.as_ref().map(|health| &health.status));
-        let (container_running, container_url) = self.project_container_status(&project.path);
+        let (container_running, container_url) = match index {
+            Some(index) => index.container_status(&project.path),
+            None => self.project_container_status(&project.path),
+        };
         let dependency_install = self
             .dependency_installs
             .get(&project.path)
@@ -1205,10 +1243,11 @@ impl LocalCodePilot {
         let names = self.compose_name_map();
         let overview = self.container_overview(&catalog, &names);
         let folders = self.distinguishing_folders();
+        let index = self.summary_index();
         self.projects
             .iter()
             .filter(|project| {
-                self.project_summary_in(project, &overview, Some(&folders))
+                self.project_summary_in(project, &overview, Some(&folders), Some(&index))
                     .state
                     == ProjectState::Problem
             })
@@ -1221,6 +1260,7 @@ impl LocalCodePilot {
         let names = self.compose_name_map();
         let overview = self.container_overview(&catalog, &names);
         let folders = self.distinguishing_folders();
+        let index = self.summary_index();
         let mut summaries = self
             .projects
             .iter()
@@ -1232,7 +1272,7 @@ impl LocalCodePilot {
             .map(|project| {
                 (
                     project.clone(),
-                    self.project_summary_in(project, &overview, Some(&folders)),
+                    self.project_summary_in(project, &overview, Some(&folders), Some(&index)),
                 )
             })
             .collect::<Vec<_>>();
@@ -1756,6 +1796,30 @@ fn stop_button(ui: &mut egui::Ui, summary: &ProjectSummary, of: Option<&str>) ->
         &spoken(&label, of),
     )
     .clicked()
+}
+
+/// See [`LocalCodePilot::summary_index`].
+struct SummaryIndex<'a> {
+    processes: HashMap<&'a Path, Vec<&'a ProjectProcess>>,
+    running_containers: Vec<(FolderKey, &'a RuntimeContainer)>,
+}
+
+impl SummaryIndex<'_> {
+    /// Same answer as `project_container_status`, from the keys built once.
+    fn container_status(&self, project: &Path) -> (bool, Option<String>) {
+        let project = FolderKey::of(project);
+        let mut found = false;
+        let mut url = None;
+        for (folder, container) in &self.running_containers {
+            if folder.is_within(&project) {
+                found = true;
+                if url.is_none() {
+                    url = container.browser_urls().into_iter().next();
+                }
+            }
+        }
+        (found, url)
+    }
 }
 
 /// Column widths of the project list (T038.02). Below 760 px each row stacks instead.
