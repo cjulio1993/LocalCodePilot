@@ -1782,7 +1782,7 @@ impl RowColumns {
             96.0
         };
         let rest = width - actions - address - spacing * 3.0;
-        let name = (rest * 0.42).max(0.0);
+        let name = (rest * 0.5).max(0.0);
         Self {
             wide: width >= 760.0 && rest >= 320.0,
             name,
@@ -1823,14 +1823,27 @@ fn row_line_height(ui: &egui::Ui) -> f32 {
     button.max(ui.spacing().interact_size.y)
 }
 
-/// A fixed-width column of a row, top-aligned.
+/// A column of a row, top-aligned and exactly `width` wide, whatever it holds: a long name
+/// used to widen its column and push the rest of the row out of line with the titles (T065).
+/// What does not fit is cut at the column's edge; the name itself ends in "…".
 fn row_column<R>(ui: &mut egui::Ui, width: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    ui.allocate_ui_with_layout(egui::vec2(width, 0.0), Layout::top_down(Align::Min), |ui| {
-        ui.set_min_width(width);
-        ui.set_max_width(width);
-        add(ui)
-    })
-    .inner
+    let top_left = ui.cursor().min;
+    let room = egui::Rect::from_min_size(top_left, egui::vec2(width, f32::INFINITY));
+    let mut column = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(room)
+            .layout(Layout::top_down(Align::Min)),
+    );
+    column.set_clip_rect(ui.clip_rect().intersect(room));
+    column.set_min_width(width);
+    column.set_max_width(width);
+    let inner = add(&mut column);
+    let height = column.min_rect().height();
+    ui.allocate_rect(
+        egui::Rect::from_min_size(top_left, egui::vec2(width, height)),
+        egui::Sense::hover(),
+    );
+    inner
 }
 
 /// The column titles of the list, like the head of a table.
@@ -1881,14 +1894,15 @@ fn name_cell(
         if project_name_link(ui, &project.name, theme::TEXT_BODY + 1.0, &project.path) {
             *action = Some(ProjectCardAction::OpenProject(project.path.clone()));
         }
-        if let Some(kind) = project_type(project) {
-            ui.label(
-                RichText::new(kind)
-                    .color(theme::MUTED)
-                    .size(theme::TEXT_DETAIL),
-            );
-        }
     });
+    // The type goes under the name, so the name keeps the whole column (T065).
+    if let Some(kind) = project_type(project) {
+        ui.label(
+            RichText::new(kind)
+                .color(theme::MUTED)
+                .size(theme::TEXT_DETAIL),
+        );
+    }
     folder_line(ui, &project.path, folder);
     if let Some(found) = found {
         ui.label(
@@ -2113,9 +2127,10 @@ fn project_name_link(ui: &mut egui::Ui, name: &str, size: f32, path: &Path) -> b
         .add(
             egui::Button::new(RichText::new(name).strong().size(size))
                 .frame(false)
+                .truncate()
                 .min_size(egui::vec2(0.0, 24.0)),
         )
-        .on_hover_text(display_path(path))
+        .on_hover_text(format!("{name}\n{}", display_path(path)))
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     // Back from the project's page, the keyboard continues from here (T038, CA-11).
     let key = project_page::return_focus_key();
