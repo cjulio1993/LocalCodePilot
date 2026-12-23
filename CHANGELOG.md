@@ -21,6 +21,7 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
   - enquanto o projeto inicia, **Parar o banco de dados** sai da seção Banco de dados e fica em **Detalhes técnicos**, com a mesma proteção;
   - o indicador de **Iniciando** ficou maior, e o leitor de tela diz a etapa ("Iniciando: …");
   - com vários serviços, **Ver logs** do Resumo abre o serviço que serve o site.
+- **Iniciar** num projeto recém-clonado: quando só faltam dependências que o app sabe instalar (Laravel, Node, Python e outros), a ação principal passa a ser **Iniciar**, em vez de **Instalar dependências**. O app mostra o plano e pede confirmação antes de instalar; depois continua o início sozinho, com as confirmações de banco e migrations de sempre. Se a instalação falhar ou for cancelada, nada é iniciado; uma instalação cancelada aparece como **Parado**, com "Instalação cancelada. Nenhum serviço do projeto foi iniciado. Para continuar, selecione Iniciar."
 
 ## [1.0.0-beta.1] - 2026-12-23
 

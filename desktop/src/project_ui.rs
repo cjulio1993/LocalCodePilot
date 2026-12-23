@@ -515,6 +515,18 @@ fn decide(facts: &ProjectFacts<'_>) -> ProjectSummary {
                 PrimaryAction::ViewInstallLogs,
             );
         }
+        // A cancelled installation is not a failure: nothing started, Iniciar tries again
+        // (T054, CA-5).
+        Some(DependencyInstallStatus::Failed { error, .. })
+            if error == super::preparation_support::PLAN_CANCELLED =>
+        {
+            return summary(
+                DiagnosticRule::NeedsPreparation,
+                ProjectState::Stopped,
+                Some(INSTALL_CANCELLED.into()),
+                PrimaryAction::Start,
+            );
+        }
         Some(DependencyInstallStatus::Failed { .. }) => {
             return summary(
                 DiagnosticRule::PreparationFailed,
@@ -719,6 +731,9 @@ fn decide(facts: &ProjectFacts<'_>) -> ProjectSummary {
         .unwrap_or_else(|| "Requisitos pendentes".into());
     let primary = if environment.can_prepare_environment() {
         PrimaryAction::PrepareEnvironment
+    } else if starts_by_installing_dependencies(environment) {
+        // Iniciar shows what will be installed, then starts the project (T054, CA-1).
+        PrimaryAction::Start
     } else if environment.missing_programs.is_empty()
         && !environment.missing_dependencies.is_empty()
         && environment.can_install_dependencies()
@@ -761,6 +776,18 @@ fn language_missing(environment: &ProjectEnvironment) -> bool {
             .iter()
             .any(|requirement| matches!(requirement.status, RequirementStatus::Missing))
 }
+
+/// Only the project's dependencies are missing, and the app knows how to install them:
+/// "Iniciar" installs them, after a confirmation, and goes on with the start (T054).
+pub(super) fn starts_by_installing_dependencies(environment: &ProjectEnvironment) -> bool {
+    !environment.can_prepare_environment()
+        && environment.missing_programs.is_empty()
+        && environment.can_install_dependencies()
+        && only_dependencies_missing(environment)
+        && only_needs_preparation(environment)
+}
+
+pub(super) const INSTALL_CANCELLED: &str = "Instalação cancelada. Nenhum serviço do projeto foi iniciado. Para continuar, selecione Iniciar.";
 
 fn only_dependencies_missing(environment: &ProjectEnvironment) -> bool {
     !environment.missing_dependencies.is_empty() && !language_missing(environment)
@@ -2909,8 +2936,8 @@ mod tests {
 
     #[test]
     fn a_fresh_clone_is_stopped_with_what_to_prepare_not_a_problem() {
-        // Only the project's dependencies are missing (#101): stopped, with the reason and
-        // the install action; never "Iniciar" before the install.
+        // Only the project's dependencies are missing (#101): stopped, with the reason, and
+        // Iniciar installs them after a confirmation, then starts (T054, CA-1).
         let mut fresh = ready();
         fresh.missing_dependencies = vec!["Node.js".into()];
         fresh.install_steps = vec![DependencyInstall {
@@ -2925,7 +2952,8 @@ mod tests {
             summary.reason.as_deref(),
             Some("Faltam dependências de Node.js para preparar este projeto.")
         );
-        assert_eq!(summary.primary, PrimaryAction::InstallDependencies);
+        assert_eq!(summary.primary, PrimaryAction::Start);
+        assert!(starts_by_installing_dependencies(&fresh));
         assert!(!ProjectFilter::Problem.matches(summary.state));
 
         // A language that is not installed is also something to prepare, not a failure.
@@ -2940,6 +2968,30 @@ mod tests {
         let summary = summarize_project(&facts(&no_node));
         assert_eq!(summary.state, ProjectState::Stopped);
         assert_eq!(summary.reason.as_deref(), Some("Instale Node 20"));
+        // No promise of a start when the language itself is missing (T054, CA-6).
+        assert_ne!(summary.primary, PrimaryAction::Start);
+        assert!(!starts_by_installing_dependencies(&no_node));
+        assert!(!starts_by_installing_dependencies(&no_language));
+        // Nothing the app can install: no start promised either.
+        let mut unknown = fresh.clone();
+        unknown.install_steps.clear();
+        assert!(!starts_by_installing_dependencies(&unknown));
+        assert_ne!(
+            summarize_project(&facts(&unknown)).primary,
+            PrimaryAction::Start
+        );
+
+        // A cancelled installation: stopped, nothing started, Iniciar tries again (CA-5).
+        let cancelled = DependencyInstallStatus::Failed {
+            error: super::super::preparation_support::PLAN_CANCELLED.into(),
+            suggestion: String::new(),
+        };
+        let mut install = facts(&fresh);
+        install.dependency_install = Some(&cancelled);
+        let summary = summarize_project(&install);
+        assert_eq!(summary.state, ProjectState::Stopped);
+        assert_eq!(summary.reason.as_deref(), Some(INSTALL_CANCELLED));
+        assert_eq!(summary.primary, PrimaryAction::Start);
 
         // Once the install fails, the same project is "Com problema" with its logs.
         let failed = DependencyInstallStatus::Failed {

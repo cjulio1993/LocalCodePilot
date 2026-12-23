@@ -65,10 +65,15 @@ impl LocalCodePilot {
             Err(TryRecvError::Empty) => return,
             Err(TryRecvError::Disconnected) => Err("A preparação do plano foi interrompida".into()),
         };
-        self.environment_plan_request = None;
+        let project_path = self.environment_plan_request.take().map(|(path, _)| path);
         match result {
             Ok(plan) => self.environment_plan_confirmation = Some(plan),
-            Err(error) => self.notify(error),
+            Err(error) => {
+                if let Some(path) = project_path {
+                    self.start_after_preparation.remove(&path);
+                }
+                self.notify(error)
+            }
         }
     }
 
@@ -155,6 +160,8 @@ impl LocalCodePilot {
         }
 
         for (project_path, result, verb, compiler) in completed {
+            // A failed or cancelled installation ends the start it was part of (T054, CA-5).
+            let start_after = self.start_after_preparation.remove(&project_path);
             self.record_environment_preparation(
                 &project_path,
                 if result.is_ok() {
@@ -187,7 +194,14 @@ impl LocalCodePilot {
                         let ready = environment.is_ready();
                         self.project_environments
                             .insert(project_path.clone(), environment);
-                        self.notify(verb.finished(ready));
+                        // Asked by "Iniciar": the start goes on, through its own confirmations
+                        // of commands, database and migrations (T054, CA-3 and CA-4).
+                        if start_after && ready {
+                            self.dependency_terminal = None;
+                            self.start_project(&project_path);
+                        } else {
+                            self.notify(verb.finished(ready));
+                        }
                     }
                 }
                 Err(error) if error == PLAN_CANCELLED => {
@@ -500,6 +514,8 @@ impl LocalCodePilot {
             self.start_environment_plan(plan, root_ui.ctx().clone());
         } else if cancel || !open || escape {
             self.environment_plan_confirmation = None;
+            // Nothing installs, nothing starts (T054, CA-2).
+            self.start_after_preparation.remove(&plan.project_path);
             self.notify(PlanVerb::of(&plan).cancelled_before_running());
         }
     }
