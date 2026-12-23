@@ -305,7 +305,7 @@ pub fn load_scan_roots() -> (Option<Vec<PathBuf>>, Option<storage::Recovery>) {
 fn load_scan_roots_from(path: &Path) -> (Option<Vec<PathBuf>>, Option<storage::Recovery>) {
     storage::read(path, |bytes| {
         std::str::from_utf8(bytes)
-            .map(parse_existing_roots)
+            .map(parse_configured_roots)
             .map_err(|_| "o arquivo não é um texto UTF-8 válido".to_owned())
     })
     .split()
@@ -453,15 +453,16 @@ fn save_workspace_state_to(path: &Path, state: &WorkspaceState) -> io::Result<()
     })
 }
 
-fn parse_existing_roots(contents: &str) -> Vec<PathBuf> {
+/// Every configured folder, once each. A folder that is away now (an external drive, a
+/// network share) stays as saved: being unavailable never removes it (T058, #234).
+fn parse_configured_roots(contents: &str) -> Vec<PathBuf> {
     let mut seen = HashSet::new();
     contents
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty())
         .map(PathBuf::from)
-        .filter(|path| path.is_dir())
-        .filter_map(|path| path.canonicalize().ok())
+        .map(|path| path.canonicalize().unwrap_or(path))
         .filter(|path| seen.insert(path.clone()))
         .collect()
 }
@@ -679,7 +680,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_existing_roots_and_ignores_missing_or_duplicate_paths() {
+    fn keeps_missing_roots_and_ignores_duplicate_paths() {
         let nonce = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .unwrap()
@@ -693,9 +694,13 @@ mod tests {
             root.join("missing").display()
         );
 
-        let parsed = parse_existing_roots(&contents);
+        let parsed = parse_configured_roots(&contents);
 
-        assert_eq!(parsed, vec![root.canonicalize().unwrap()]);
+        // T058, CA-1: a folder that is away stays configured.
+        assert_eq!(
+            parsed,
+            vec![root.canonicalize().unwrap(), root.join("missing")]
+        );
         fs::remove_dir_all(root).unwrap();
     }
 

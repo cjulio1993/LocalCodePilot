@@ -41,6 +41,9 @@ const IGNORED_DIRECTORIES: &[&str] = &[
 #[derive(Debug, Clone)]
 pub struct FilesystemProjectSource {
     roots: Vec<PathBuf>,
+    /// Folders given that are not reachable now (a drive or a share away, T058): not
+    /// searched, never forgotten.
+    unavailable: Vec<PathBuf>,
     /// Folders of installed programs: the search never goes down into them, though a person
     /// may still add one as a folder of their own.
     excluded: Vec<PathBuf>,
@@ -52,8 +55,11 @@ pub struct FilesystemProjectSource {
 
 impl FilesystemProjectSource {
     pub fn new(roots: Vec<PathBuf>) -> Self {
+        let (reachable, unavailable): (Vec<_>, Vec<_>) =
+            roots.into_iter().partition(|path| path.is_dir());
         Self {
-            roots: unique_existing(roots),
+            roots: unique_existing(reachable),
+            unavailable,
             excluded: comparable_all(installation_directories()),
             max_depth: 8,
             deep: Vec::new(),
@@ -75,6 +81,11 @@ impl FilesystemProjectSource {
 
     pub fn roots(&self) -> &[PathBuf] {
         &self.roots
+    }
+
+    /// The folders given that cannot be reached now (T058).
+    pub fn unavailable(&self) -> &[PathBuf] {
+        &self.unavailable
     }
 
     /// `canonical` is already canonical, so this runs once per folder without touching disk.
@@ -585,6 +596,18 @@ mod tests {
         fs::write(shop.join("package.json"), "{}").unwrap();
         fs::write(api.join("package.json"), "{}").unwrap();
         (root, shop, api)
+    }
+
+    #[test]
+    fn a_folder_away_is_not_searched_and_not_forgotten() {
+        // T058, CA-1 and CA-3: an external drive or a share away now.
+        let (root, shop, _) = folder_with_two_projects("away");
+        let away = root.join("hd-externo");
+        let source = FilesystemProjectSource::new(vec![root.clone(), away.clone()]);
+        assert_eq!(source.unavailable(), std::slice::from_ref(&away));
+        assert_eq!(source.roots(), std::slice::from_ref(&root));
+        assert!(source.scan().unwrap().projects.contains(&shop));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

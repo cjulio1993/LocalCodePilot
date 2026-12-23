@@ -62,7 +62,7 @@ Diretórios como `.git`, `node_modules`, `target`, `vendor`, `dist`, `build`, `.
 
 ### Usar o desktop
 
-1. **Projetos** é a tela inicial. Revise as pastas examinadas, adicione outras se necessário e use **Atualizar** para refazer a descoberta. A busca encontra o projeto pelo nome ou pela pasta e também pelo serviço, pela porta ou pelo container.
+1. **Projetos** é a tela inicial. Revise as pastas de busca, adicione outras se necessário e use **Atualizar** para refazer a descoberta. A busca encontra o projeto pelo nome ou pela pasta e também pelo serviço, pela porta ou pelo container.
 2. Cada linha mostra o tipo, o estado (Rodando, Parado, Iniciando ou Com problema), o motivo, o endereço e a ação do momento: **Parar** quando roda; senão preparar o ambiente, instalar dependências ou **Iniciar**. Quando algo falha ao iniciar, a linha mostra o motivo; **Detalhes** abre a página do projeto.
 3. Na página do projeto, **O que roda** mostra cada processo e cada container do projeto, com estado, porta, **Ver logs**, **Detalhes** e as ações; **Banco de dados**, **Logs** e **Detalhes técnicos** completam a página.
 4. Num projeto com containers, **O que roda** mostra cada ambiente Compose com seus serviços e o estado de cada um. **Iniciar**, **Parar** e **Ver logs** ficam no ambiente; **Outras ações** valida o Compose, consulta o estado e controla cada container; **Detalhes técnicos** mostra imagem, portas, ID e o comando exato. Containers que não são de um projeto da lista ficam em **Ambiente**, em **Encontrado neste computador**, só com **Ver logs**.
@@ -510,7 +510,7 @@ Directories such as `.git`, `node_modules`, `target`, `vendor`, `dist`, `build`,
 
 ### Using the desktop app
 
-1. **Projetos** (projects) is the start page. Review the scanned folders, add more if needed, and use **Atualizar** (refresh) to discover projects again. The search finds a project by name or folder and also by service, port, or container.
+1. **Projetos** (projects) is the start page. Review the search folders, add more if needed, and use **Atualizar** (refresh) to discover projects again. The search finds a project by name or folder and also by service, port, or container.
 2. Each row shows the type, the state (Rodando, Parado, Iniciando, or Com problema), the reason, the address, and the action for now: **Parar** (stop) while it runs; otherwise prepare the environment, install dependencies, or **Iniciar** (start). When something fails to start, the row shows why; **Detalhes** opens the project's page.
 3. On the project's page, **O que roda** (what runs) shows each process and each container of the project, with state, port, **Ver logs**, **Detalhes**, and the actions; **Banco de dados**, **Logs**, and **Detalhes técnicos** complete the page.
 4. For a project with containers, **O que roda** shows each Compose environment with its services and the state of each one. **Start**, **Stop**, and **View logs** sit on the environment; **Other actions** validates Compose, queries status, and controls each container; **Technical details** shows image, ports, ID, and the exact command. Containers that do not belong to a listed project appear in **Ambiente** (environment), under **Encontrado neste computador** (found on this computer), with only **Ver logs**.

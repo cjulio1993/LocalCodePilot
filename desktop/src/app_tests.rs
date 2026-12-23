@@ -111,8 +111,8 @@ fn sidebar_and_projects_header_read_naturally() {
     assert_eq!(nav_name("Projetos", Some(5)), "Projetos, 5 projetos");
     assert_eq!(project_count_text(1), "1 projeto");
     assert_eq!(project_count_text(0), "0 projetos");
-    assert_eq!(scan_roots_text(1), "Ver 1 pasta examinada");
-    assert_eq!(scan_roots_text(2), "Ver 2 pastas examinadas");
+    assert_eq!(scan_roots_text(1), "Ver 1 pasta de busca");
+    assert_eq!(scan_roots_text(2), "Ver 2 pastas de busca");
 }
 
 #[test]
