@@ -102,7 +102,7 @@ const SECTIONS: &[HelpSection] = &[
             ),
             Block::Item(
                 "Parado",
-                "nada está em execução para esse projeto. Se faltarem dependências, use Instalar dependências; quando estiver pronto, use Iniciar.",
+                "nada está em execução para esse projeto. Se faltarem dependências, use Instalar dependências; quando estiver pronto, o motivo diz \"Pronto para iniciar.\" e a ação é Iniciar.",
             ),
             Block::Item(
                 "Iniciando",
@@ -327,7 +327,7 @@ const SECTIONS: &[HelpSection] = &[
         blocks: &[
             Block::Item(
                 "Página do projeto",
-                "clique no nome do projeto, na linha ou em Detalhes para abrir a página dele: Resumo (estado, motivo e a ação principal), O que roda (cada processo e container, com porta, Ver logs e Detalhes), Banco de dados, Logs e Detalhes técnicos. Projetos, no topo da página, volta à lista.",
+                "clique no nome do projeto, na linha ou em Detalhes para abrir a página dele: Resumo (estado, motivo e a ação principal), O que roda (cada processo e container, com porta, Ver logs e Detalhes), Banco de dados, Logs e Detalhes técnicos. O Resumo fica fixo no topo enquanto o resto da página rola, para o nome, o estado e a ação principal continuarem à vista; em janelas baixas, ele rola junto. Quando a ação principal é Detalhes, ela abre Detalhes técnicos. Projetos, no topo da página, volta à lista.",
             ),
             Block::Item(
                 "Detalhes técnicos do projeto",
@@ -339,7 +339,7 @@ const SECTIONS: &[HelpSection] = &[
             ),
             Block::Item(
                 "Busca",
-                "em Projetos, a busca encontra o projeto pelo nome ou pela pasta e também pelo serviço, pela porta ou pelo container, e diz o que encontrou. Com um motor parado, os containers dele não entram na busca. Ctrl+F (Cmd+F no Mac) leva o cursor à busca, e Esc limpa o texto.",
+                "em Projetos, a busca encontra o projeto pelo nome ou pela pasta e também pelo serviço, pela porta ou pelo container, e diz o que encontrou. Com um motor parado, os containers dele não entram na busca. Ctrl+F (Cmd+F no Mac) leva o cursor à busca, e Esc limpa o texto. Quando nada aparece, Limpar busca apaga o texto da busca e Mostrar todos tira o filtro; nenhum dos dois apaga projetos ou preferências.",
             ),
             Block::Item(
                 "Linguagens neste computador",
