@@ -11,6 +11,11 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 - Base da telemetria opcional (fase 1): consentimento, identificador aleatório de instalação, cinco eventos sem dados de projeto e envio em lotes com limites. **Nas versões publicadas ela fica oculta e inativa:** o executável não tem destino de coleta, a opção não aparece e nada é coletado nem enviado. Detalhes em `docs/DETALHES-TECNICOS.md`.
 - Telemetria opcional (fase 2, ainda oculta nas versões publicadas): cada lote leva só o SHA-256 do segredo da instalação, e **Excluir dados enviados**, com confirmação, pede ao serviço de coleta a exclusão dos dados desta instalação, avisando o sucesso só depois da confirmação do serviço.
 
+### Corrigido
+
+- Logo depois de ligar o Podman (ou o Docker), o motor podia aparecer como **Com problema** até **Verificar de novo**, ou voltar a "parado" por alguns segundos: a única verificação rodava antes de o motor terminar de subir. Agora ele aparece como **Iniciando** até uma verificação confirmar que o motor e o Compose respondem, repetida a cada 2 segundos por até 60 segundos; se não confirmar, o aviso diz "Não foi possível confirmar se o {motor} iniciou." com **Verificar de novo**, e o projeto não é iniciado.
+- Em **Ambiente**, a confirmação para ligar um motor sem projeto mostrava **Ligar e iniciar**; agora o botão é **Ligar o {motor}**. Quando há um projeto Compose para iniciar, a confirmação avisa: "Depois de ligar, você confirma o comando do Compose antes de ele rodar."
+
 ## [1.0.0-alpha.3] - 2026-12-22
 
 ### Corrigido

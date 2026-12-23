@@ -30,6 +30,52 @@ pub(super) struct EngineStartJob {
     resume: Option<ContainerCommand>,
 }
 
+/// After the start command finished: the engine is still "Iniciando" until a check that ran
+/// after the start finds it ready (O-8). Podman's machine may answer its start command a few
+/// seconds before its API does, so one early check is not proof of a problem.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct EngineVerification {
+    pub engine: ContainerEngine,
+    pub deadline: std::time::Instant,
+    /// When the next check may start; `None` while one is running.
+    pub next_check: Option<std::time::Instant>,
+}
+
+/// How long the app keeps checking an engine it just turned on, and how often.
+pub(super) const VERIFY_TIMEOUT: Duration = Duration::from_secs(60);
+pub(super) const VERIFY_INTERVAL: Duration = Duration::from_secs(2);
+
+/// What a check after the start means for the engine being verified.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum VerificationStep {
+    /// Ready, with Compose: the start is confirmed.
+    Confirmed,
+    /// Not ready yet (stopped, failing or timed out): stay "Iniciando" and check again.
+    CheckAgain,
+    /// Still not ready when the time ran out.
+    GiveUp,
+}
+
+pub(super) fn verification_step(
+    state: Option<localcodepilot_core::containers::EngineState>,
+    compose_available: bool,
+    now: std::time::Instant,
+    deadline: std::time::Instant,
+) -> VerificationStep {
+    use localcodepilot_core::containers::EngineState;
+    if state == Some(EngineState::Ready) && compose_available {
+        VerificationStep::Confirmed
+    } else if now < deadline {
+        VerificationStep::CheckAgain
+    } else {
+        VerificationStep::GiveUp
+    }
+}
+
+pub(super) fn unconfirmed_sentence(engine: ContainerEngine) -> String {
+    format!("Não foi possível confirmar se o {engine} iniciou.")
+}
+
 /// Why the last start failed, shown in the engine's notice.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct EngineStartFailure {
@@ -48,15 +94,21 @@ pub(super) struct EngineStartState {
     /// A project whose database runs in a container (T030): "Iniciar" goes on by itself once
     /// the engine answers.
     pub resume_project: Option<std::path::PathBuf>,
+    /// The engine just turned on, checked again until it answers (O-8).
+    pub verifying: Option<EngineVerification>,
 }
 
 impl EngineStartState {
+    /// Turning on, or turned on and not yet confirmed: shown as "Iniciando".
     pub fn starting(&self, engine: ContainerEngine) -> bool {
         self.job.as_ref().is_some_and(|job| job.engine == engine)
+            || self
+                .verifying
+                .is_some_and(|verifying| verifying.engine == engine)
     }
 
     pub fn busy(&self) -> bool {
-        self.job.is_some() || self.request.is_some()
+        self.job.is_some() || self.request.is_some() || self.verifying.is_some()
     }
 }
 
@@ -120,12 +172,29 @@ pub(super) fn failure_sentence(
     }
 }
 
-fn description(engine: ContainerEngine, project: Option<&str>) -> String {
+fn description(engine: ContainerEngine, project: Option<&str>, compose_next: bool) -> String {
     match project {
-        Some(project) => format!(
-            "O LocalCodePilot vai ligar o {engine} neste computador e, quando ele estiver pronto, iniciar o projeto {project}. Motor: {engine}. Projeto: {project}."
-        ),
+        Some(project) => {
+            let mut text = format!(
+                "O LocalCodePilot vai ligar o {engine} neste computador e, quando ele estiver pronto, iniciar o projeto {project}. Motor: {engine}. Projeto: {project}."
+            );
+            // O-6: the Compose command has its own confirmation; say so up front.
+            if compose_next {
+                text.push_str(
+                    " Depois de ligar, você confirma o comando do Compose antes de ele rodar.",
+                );
+            }
+            text
+        }
         None => format!("O LocalCodePilot vai ligar o {engine} neste computador."),
+    }
+}
+
+/// The confirming button: "Ligar e iniciar" only when there is a project to start (O-7).
+fn confirm_label(engine: ContainerEngine, project: Option<&str>) -> String {
+    match project {
+        Some(_) => "Ligar e iniciar".to_owned(),
+        None => format!("Ligar o {engine}"),
     }
 }
 
@@ -247,7 +316,11 @@ impl LocalCodePilot {
                     });
                     ui.add_space(6.0);
                 }
-                ui.label(description(request.engine, request.project.as_deref()));
+                ui.label(description(
+                    request.engine,
+                    request.project.as_deref(),
+                    !request.resume.is_empty(),
+                ));
                 if plan.downloads() {
                     ui.add_space(6.0);
                     ui.colored_label(
@@ -283,7 +356,12 @@ impl LocalCodePilot {
                     if ui
                         .add(
                             egui::Button::new(
-                                RichText::new("Ligar e iniciar").color(Color32::WHITE).strong(),
+                                RichText::new(confirm_label(
+                                    request.engine,
+                                    request.project.as_deref(),
+                                ))
+                                .color(Color32::WHITE)
+                                .strong(),
                             )
                             .fill(theme::PRIMARY_FILL),
                         )
@@ -376,6 +454,11 @@ impl LocalCodePilot {
                 self.container_state.engine_start.failure = None;
                 self.container_state.engine_start.resume =
                     job.resume.map(|command| (job.engine, command));
+                self.container_state.engine_start.verifying = Some(EngineVerification {
+                    engine: job.engine,
+                    deadline: std::time::Instant::now() + VERIFY_TIMEOUT,
+                    next_check: None,
+                });
                 self.refresh_containers(ctx.clone());
             }
             Err(failure) => {
@@ -397,9 +480,64 @@ impl LocalCodePilot {
         }
     }
 
+    /// After a check of the engines: confirms the engine just turned on, schedules another
+    /// check while it is still coming up, or, past the deadline, says it could not be
+    /// confirmed (O-8). Nothing resumes before the engine is confirmed.
+    pub(super) fn settle_engine_verification(&mut self, now: std::time::Instant) {
+        let Some(verifying) = self.container_state.engine_start.verifying else {
+            return;
+        };
+        let diagnosis = self
+            .container_state
+            .engines
+            .iter()
+            .find(|diagnosis| diagnosis.engine == verifying.engine);
+        let step = verification_step(
+            diagnosis.map(|diagnosis| diagnosis.state),
+            diagnosis.is_some_and(|diagnosis| diagnosis.compose_available),
+            now,
+            verifying.deadline,
+        );
+        match step {
+            VerificationStep::Confirmed => self.container_state.engine_start.verifying = None,
+            VerificationStep::CheckAgain => {
+                self.container_state.engine_start.verifying = Some(EngineVerification {
+                    next_check: Some(now + VERIFY_INTERVAL),
+                    ..verifying
+                });
+            }
+            VerificationStep::GiveUp => {
+                self.container_state.engine_start.verifying = None;
+                self.container_state.engine_start.resume = None;
+                self.container_state.engine_start.resume_project = None;
+                let technical = diagnosis
+                    .and_then(|diagnosis| diagnosis.failure.clone())
+                    .into_iter()
+                    .collect::<Vec<_>>();
+                self.container_state.engine_start.failure = Some(EngineStartFailure {
+                    engine: verifying.engine,
+                    sentence: unconfirmed_sentence(verifying.engine),
+                    technical: technical_lines(&technical),
+                });
+            }
+        }
+    }
+
+    /// While an engine is being confirmed, the next check is due (O-8).
+    pub(super) fn engine_verification_due(&self, now: std::time::Instant) -> bool {
+        self.container_state
+            .engine_start
+            .verifying
+            .and_then(|verifying| verifying.next_check)
+            .is_some_and(|next| now >= next)
+    }
+
     /// After the containers were checked again: the project action goes through the usual
     /// confirmation, which checks the Compose environment again before anything runs.
     pub(super) fn resume_after_engine_start(&mut self) {
+        if self.container_state.engine_start.verifying.is_some() {
+            return;
+        }
         // Only after a start that worked: no job running, no failure.
         if self.container_state.engine_start.job.is_none()
             && self.container_state.engine_start.failure.is_none()
@@ -487,6 +625,97 @@ mod tests {
     use super::*;
     use localcodepilot_core::containers::EngineState;
     use std::path::PathBuf;
+
+    // O-8: right after the start command, Podman may still be coming up. Until a later
+    // check finds it ready, neither "Com problema" nor "Parado" replaces "Iniciando".
+    #[test]
+    fn an_engine_not_ready_yet_is_checked_again_until_the_deadline() {
+        let now = std::time::Instant::now();
+        let deadline = now + VERIFY_TIMEOUT;
+        for state in [
+            EngineState::Unavailable,
+            EngineState::TimedOut,
+            EngineState::QueryFailed,
+        ] {
+            assert_eq!(
+                verification_step(Some(state), false, now, deadline),
+                VerificationStep::CheckAgain,
+                "{state:?}"
+            );
+        }
+        // Answering without Compose is not ready either.
+        assert_eq!(
+            verification_step(Some(EngineState::Ready), false, now, deadline),
+            VerificationStep::CheckAgain
+        );
+        // The engine missing from one check's list.
+        assert_eq!(
+            verification_step(None, false, now, deadline),
+            VerificationStep::CheckAgain
+        );
+        assert_eq!(
+            verification_step(Some(EngineState::Ready), true, now, deadline),
+            VerificationStep::Confirmed
+        );
+    }
+
+    #[test]
+    fn past_the_deadline_the_start_is_reported_as_not_confirmed() {
+        let now = std::time::Instant::now();
+        assert_eq!(
+            verification_step(Some(EngineState::Unavailable), false, now, now),
+            VerificationStep::GiveUp
+        );
+        // Ready at the last moment still counts.
+        assert_eq!(
+            verification_step(Some(EngineState::Ready), true, now, now),
+            VerificationStep::Confirmed
+        );
+        assert_eq!(
+            unconfirmed_sentence(ContainerEngine::Podman),
+            "Não foi possível confirmar se o Podman iniciou."
+        );
+    }
+
+    #[test]
+    fn an_engine_being_confirmed_counts_as_starting_and_blocks_another_start() {
+        let mut state = EngineStartState::default();
+        assert!(!state.starting(ContainerEngine::Podman));
+        assert!(!state.busy());
+        state.verifying = Some(EngineVerification {
+            engine: ContainerEngine::Podman,
+            deadline: std::time::Instant::now() + VERIFY_TIMEOUT,
+            next_check: None,
+        });
+        assert!(state.starting(ContainerEngine::Podman));
+        assert!(!state.starting(ContainerEngine::Docker));
+        assert!(state.busy());
+    }
+
+    // O-7 and O-6: the button promises a project only when there is one, and the first
+    // confirmation says the Compose command is confirmed next.
+    #[test]
+    fn the_confirmation_says_what_will_happen() {
+        assert_eq!(
+            confirm_label(ContainerEngine::Podman, None),
+            "Ligar o Podman"
+        );
+        assert_eq!(
+            confirm_label(ContainerEngine::Docker, Some("loja")),
+            "Ligar e iniciar"
+        );
+        let compose = description(ContainerEngine::Docker, Some("loja"), true);
+        assert!(
+            compose.ends_with(
+                "Depois de ligar, você confirma o comando do Compose antes de ele rodar."
+            )
+        );
+        assert!(!description(ContainerEngine::Docker, Some("loja"), false).contains("Compose"));
+        assert_eq!(
+            description(ContainerEngine::Podman, None, false),
+            "O LocalCodePilot vai ligar o Podman neste computador."
+        );
+    }
 
     fn diagnosis(engine: ContainerEngine, start: Option<EngineStart>) -> EngineDiagnosis {
         EngineDiagnosis {
@@ -619,7 +848,7 @@ mod tests {
             "Iniciando o Podman…"
         );
         assert_eq!(
-            description(ContainerEngine::Docker, Some("loja")),
+            description(ContainerEngine::Docker, Some("loja"), false),
             "O LocalCodePilot vai ligar o Docker neste computador e, quando ele estiver pronto, iniciar o projeto loja. Motor: Docker. Projeto: loja."
         );
         let reason = failure_reason(
