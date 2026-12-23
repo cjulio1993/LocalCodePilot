@@ -8,7 +8,7 @@
 >
 > Click **Start** and your project is up. No commands to remember, no ports to hunt, no terminal to open.
 
-**Alpha pública / public alpha.** O LocalCodePilot ainda está em desenvolvimento e pode mudar antes da versão estável.
+**Beta pública para Windows / public beta for Windows.** Recursos e comportamento ainda podem mudar antes da versão 1.0. / Features and behavior may still change before 1.0.
 
 [Português](#português) · [English](#english)
 
@@ -124,7 +124,7 @@ O LocalCodePilot lê o banco de dados do projeto no `.env` (`DB_CONNECTION`, `DB
 
 Mais detalhes em [docs/DATABASES.md](docs/DATABASES.md).
 
-### Limitações desta alpha
+### Limitações desta beta
 
 - **Plataforma:** a validação de ponta a ponta foi feita no Windows 11. No macOS o pacote é experimental e ainda não foi testado num Mac real pela equipe. O Linux é coberto pelos testes automatizados no CI, sem pacote.
 - **Assinatura:** os downloads ainda não têm assinatura digital (veja [Baixar e instalar](#baixar-e-instalar)).
@@ -264,7 +264,7 @@ LocalCodePilot reads the project's database settings from `.env` (`DB_CONNECTION
 
 More in [docs/DATABASES.md](docs/DATABASES.md).
 
-### Limitations in this alpha
+### Limitations in this beta
 
 - **Platform:** end-to-end validation was done on Windows 11. The macOS package is experimental and has not been tested on a real Mac by the team yet. Linux is covered by automated tests in CI, with no package.
 - **Signing:** downloads are not digitally signed yet (see [Download and install](#download-and-install)).
