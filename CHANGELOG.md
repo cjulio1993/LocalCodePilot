@@ -33,6 +33,7 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 - Depois de **Parar** (ou Iniciar) um Compose, o card mostra o novo estado em poucos segundos: o app lê primeiro os containers e só depois refaz a leitura completa dos projetos. Antes, o card podia continuar em Rodando por até 30 segundos, conforme a quantidade de projetos.
 - Na confirmação do preparo, uma versão de Python que o projeto não declara aparece só como instalada ("Python 3.13.5 (instalado)"), sem parecer uma exigência do projeto.
 - Os comandos da confirmação e dos logs do preparo mostram o caminho do Python da `.venv` sem o prefixo técnico `\\?\`.
+- Projetos das subpastas não somem mais da lista (#234): arquivos soltos numa pasta adicionada (como dois `.php` ou um `index.html`) não escondem os projetos das subpastas, e a pasta continua listada como projeto. Quando a pasta adicionada é ela mesma um projeto (com `.git` ou um arquivo como `package.json`) e as subpastas têm outros projetos, **Projetos** avisa que a busca parou ali e oferece **Procurar também nas subpastas**; a escolha fica guardada para aquela pasta.
 
 ## [1.0.0-beta.1] - 2026-12-23
 

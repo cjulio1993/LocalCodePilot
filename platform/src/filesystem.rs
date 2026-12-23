@@ -14,8 +14,10 @@ const PROJECT_MARKERS: &[&str] = &[
     "docker-compose.yaml",
     "docker-compose.yml",
     "pubspec.yaml",
-    "index.html",
 ];
+/// A page alone: a project below the folders the person added, but on one of those folders
+/// it never hides the subfolders (T057).
+const WEAK_MARKER: &str = "index.html";
 const IGNORED_DIRECTORIES: &[&str] = &[
     ".git",
     ".idea",
@@ -43,6 +45,9 @@ pub struct FilesystemProjectSource {
     /// may still add one as a folder of their own.
     excluded: Vec<PathBuf>,
     max_depth: usize,
+    /// Folders the person added where the search also goes into the subfolders when the
+    /// folder is a project itself ("Procurar também nas subpastas", T057), compared by key.
+    deep: Vec<PathBuf>,
 }
 
 impl FilesystemProjectSource {
@@ -51,7 +56,14 @@ impl FilesystemProjectSource {
             roots: unique_existing(roots),
             excluded: comparable_all(installation_directories()),
             max_depth: 8,
+            deep: Vec::new(),
         }
+    }
+
+    /// The folders where the person asked to search the subfolders too (T057).
+    pub fn with_deep_roots(mut self, roots: &[PathBuf]) -> Self {
+        self.deep = comparable_all(roots.to_vec());
+        self
     }
 
     /// The common folders of the person's profile. They never depend on the folder the app
@@ -176,7 +188,43 @@ impl ProjectSource for FilesystemProjectSource {
     type Error = io::Error;
 
     fn candidate_paths(&self) -> Result<Vec<PathBuf>, Self::Error> {
-        let mut projects = Vec::new();
+        self.scan().map(|scan| scan.projects)
+    }
+}
+
+/// What a search found: the project folders, and the folders the person added where the
+/// search stopped because the folder is a project itself while its subfolders hold others
+/// (T057).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Scan {
+    pub projects: Vec<PathBuf>,
+    pub stopped: Vec<PathBuf>,
+}
+
+/// How a folder says it is a project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Signal {
+    None,
+    /// Loose files only: two source files of one language, or an `index.html`.
+    Weak,
+    /// A `.git` folder, a language manifest or a container file.
+    Strong,
+}
+
+/// One folder read: its signal and the subfolders the search may go into.
+struct Folder {
+    signal: Signal,
+    children: Vec<PathBuf>,
+}
+
+impl FilesystemProjectSource {
+    /// Every project folder, and where the search stopped (T057). Below a folder the person
+    /// added, a folder that is a project stops the search there, so the parts of a monorepo
+    /// are not listed apart. A folder the person added stops it only with a strong signal,
+    /// unless the person asked to search its subfolders too; with loose files only, it is
+    /// listed and its subfolders are searched.
+    pub fn scan(&self) -> io::Result<Scan> {
+        let mut scan = Scan::default();
         let mut visited = HashSet::new();
         let mut queue: VecDeque<_> = self.roots.iter().cloned().map(|path| (path, 0)).collect();
 
@@ -187,83 +235,127 @@ impl ProjectSource for FilesystemProjectSource {
             if depth > 0 && self.is_excluded(&canonical) {
                 continue;
             }
-            if !visited.insert(canonical) || !path.is_dir() {
+            if !visited.insert(canonical.clone()) || !path.is_dir() {
                 continue;
             }
-            let entries = match fs::read_dir(&path) {
-                Ok(entries) => entries,
-                Err(error) if error.kind() == io::ErrorKind::PermissionDenied => continue,
-                Err(error) => return Err(error),
+            let Some(folder) = self.read_folder(&path, depth)? else {
+                continue;
             };
-            let mut is_project = false;
-            let mut is_ignored = false;
-            let mut source_counts = [0_u8; RuntimeKind::ALL.len()];
-            let mut child_directories = Vec::new();
-            for entry in entries.flatten() {
-                let name = entry.file_name();
-                let name = name.to_string_lossy();
-                let Ok(file_type) = entry.file_type() else {
-                    continue;
-                };
-                if file_type.is_symlink() {
-                    continue;
+            let below =
+                |children: Vec<PathBuf>| children.into_iter().map(|child| (child, depth + 1));
+            match (depth, folder.signal) {
+                (_, Signal::None) => queue.extend(below(folder.children)),
+                (0, Signal::Weak) => {
+                    scan.projects.push(path);
+                    queue.extend(below(folder.children));
                 }
-                if file_type.is_dir() {
-                    if name == ".git" {
-                        is_project = true;
-                    } else if depth < self.max_depth
-                        && !name.starts_with('.')
-                        && !IGNORED_DIRECTORIES
-                            .iter()
-                            .any(|ignored| name.eq_ignore_ascii_case(ignored))
-                    {
-                        child_directories.push(entry.path());
+                (0, Signal::Strong) if self.deep.contains(&comparison_key(&canonical)) => {
+                    scan.projects.push(path);
+                    queue.extend(below(folder.children));
+                }
+                (0, Signal::Strong) => {
+                    if self.any_project_below(&folder.children) {
+                        scan.stopped.push(path.clone());
                     }
-                    continue;
+                    scan.projects.push(path);
                 }
-                if !file_type.is_file() {
-                    continue;
-                }
-                if name == ".localcodepilot-ignore" {
-                    is_ignored = true;
-                    break;
-                }
-                if PROJECT_MARKERS
-                    .iter()
-                    .any(|marker| name.eq_ignore_ascii_case(marker))
-                    || languages::from_manifest(&name).is_some()
-                {
-                    is_project = true;
-                }
-                let entry_path = entry.path();
-                let Some(extension) = entry_path.extension().and_then(|value| value.to_str())
-                else {
-                    continue;
-                };
-                let Some(index) =
-                    RuntimeKind::from_source_extension(extension).map(RuntimeKind::index)
-                else {
-                    continue;
-                };
-                source_counts[index] = source_counts[index].saturating_add(1);
-                if source_counts[index] >= 2 {
-                    is_project = true;
-                }
-            }
-            if is_ignored {
-                continue;
-            }
-            if is_project {
-                projects.push(path);
-            } else {
-                queue.extend(
-                    child_directories
-                        .into_iter()
-                        .map(|directory| (directory, depth + 1)),
-                );
+                _ => scan.projects.push(path),
             }
         }
-        Ok(projects)
+        Ok(scan)
+    }
+
+    /// Whether a project waits in these subfolders of a folder the person added, under the
+    /// same limits as the search. A folder that cannot be read counts as none.
+    fn any_project_below(&self, children: &[PathBuf]) -> bool {
+        let mut visited = HashSet::new();
+        let mut queue: VecDeque<_> = children.iter().cloned().map(|path| (path, 1)).collect();
+        while let Some((path, depth)) = queue.pop_front() {
+            let canonical = path.canonicalize().unwrap_or(path.clone());
+            if self.is_excluded(&canonical) || !visited.insert(canonical) || !path.is_dir() {
+                continue;
+            }
+            let Ok(Some(folder)) = self.read_folder(&path, depth) else {
+                continue;
+            };
+            if folder.signal != Signal::None {
+                return true;
+            }
+            queue.extend(folder.children.into_iter().map(|child| (child, depth + 1)));
+        }
+        false
+    }
+
+    /// Reads one folder. `None`: the search skips it (no permission, or ignored by a
+    /// `.localcodepilot-ignore` file).
+    fn read_folder(&self, path: &Path, depth: usize) -> io::Result<Option<Folder>> {
+        let entries = match fs::read_dir(path) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let mut strong = false;
+        let mut weak = false;
+        let mut source_counts = [0_u8; RuntimeKind::ALL.len()];
+        let mut children = Vec::new();
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_symlink() {
+                continue;
+            }
+            if file_type.is_dir() {
+                if name == ".git" {
+                    strong = true;
+                } else if depth < self.max_depth
+                    && !name.starts_with('.')
+                    && !IGNORED_DIRECTORIES
+                        .iter()
+                        .any(|ignored| name.eq_ignore_ascii_case(ignored))
+                {
+                    children.push(entry.path());
+                }
+                continue;
+            }
+            if !file_type.is_file() {
+                continue;
+            }
+            if name == ".localcodepilot-ignore" {
+                return Ok(None);
+            }
+            if name.eq_ignore_ascii_case(WEAK_MARKER) {
+                weak = true;
+            } else if PROJECT_MARKERS
+                .iter()
+                .any(|marker| name.eq_ignore_ascii_case(marker))
+                || languages::from_manifest(&name).is_some()
+            {
+                strong = true;
+            }
+            let entry_path = entry.path();
+            let Some(extension) = entry_path.extension().and_then(|value| value.to_str()) else {
+                continue;
+            };
+            let Some(index) = RuntimeKind::from_source_extension(extension).map(RuntimeKind::index)
+            else {
+                continue;
+            };
+            source_counts[index] = source_counts[index].saturating_add(1);
+            if source_counts[index] >= 2 {
+                weak = true;
+            }
+        }
+        let signal = if strong {
+            Signal::Strong
+        } else if weak {
+            Signal::Weak
+        } else {
+            Signal::None
+        };
+        Ok(Some(Folder { signal, children }))
     }
 }
 
@@ -481,6 +573,135 @@ mod tests {
         assert!(paths.iter().any(|path| path == &root));
         assert!(!paths.iter().any(|path| path == &nested));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    /// `Projetos/loja` and `Projetos/api/cadastro`, each with a `package.json` (#234).
+    fn folder_with_two_projects(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let root = scratch(name);
+        let shop = root.join("loja");
+        let api = root.join("api").join("cadastro");
+        fs::create_dir_all(&shop).unwrap();
+        fs::create_dir_all(&api).unwrap();
+        fs::write(shop.join("package.json"), "{}").unwrap();
+        fs::write(api.join("package.json"), "{}").unwrap();
+        (root, shop, api)
+    }
+
+    #[test]
+    fn loose_files_in_an_added_folder_never_hide_its_subprojects() {
+        // T057, CA-1: two loose PHP files used to turn the whole folder into one project.
+        let (root, shop, api) = folder_with_two_projects("loose");
+        fs::write(root.join("t1.php"), "").unwrap();
+        fs::write(root.join("t2.php"), "").unwrap();
+        let scan = FilesystemProjectSource::new(vec![root.clone()])
+            .scan()
+            .unwrap();
+        assert!(scan.projects.contains(&shop), "{scan:?}");
+        assert!(scan.projects.contains(&api), "{scan:?}");
+        // The loose files still make a project: nothing disappears.
+        assert!(scan.projects.contains(&root), "{scan:?}");
+        assert!(scan.stopped.is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn an_index_page_in_an_added_folder_never_hides_its_subprojects() {
+        // T057, CA-2.
+        let (root, shop, api) = folder_with_two_projects("index");
+        fs::write(root.join("index.html"), "<p></p>").unwrap();
+        let scan = FilesystemProjectSource::new(vec![root.clone()])
+            .scan()
+            .unwrap();
+        assert!(
+            scan.projects.contains(&shop) && scan.projects.contains(&api),
+            "{scan:?}"
+        );
+        assert!(scan.stopped.is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_project_folder_added_says_where_the_search_stopped_and_can_go_deeper() {
+        // T057, CA-3 and CA-4, with .git and with a manifest.
+        for marker in [".git", "composer.json"] {
+            let (root, shop, api) = folder_with_two_projects("strong");
+            if marker == ".git" {
+                fs::create_dir_all(root.join(marker)).unwrap();
+            } else {
+                fs::write(root.join(marker), "{}").unwrap();
+            }
+            let source = FilesystemProjectSource::new(vec![root.clone()]);
+            let scan = source.scan().unwrap();
+            assert_eq!(scan.projects, vec![root.clone()], "{marker}");
+            assert_eq!(scan.stopped, vec![root.clone()], "{marker}");
+            let deeper = source
+                .with_deep_roots(std::slice::from_ref(&root))
+                .scan()
+                .unwrap();
+            assert!(deeper.projects.contains(&root), "{marker}: {deeper:?}");
+            assert!(deeper.projects.contains(&shop), "{marker}: {deeper:?}");
+            assert!(deeper.projects.contains(&api), "{marker}: {deeper:?}");
+            assert!(deeper.stopped.is_empty(), "{marker}");
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_project_folder_without_subprojects_gets_no_notice() {
+        let root = scratch("plain");
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("package.json"), "{}").unwrap();
+        fs::write(root.join("src").join("index.js"), "").unwrap();
+        let scan = FilesystemProjectSource::new(vec![root.clone()])
+            .scan()
+            .unwrap();
+        assert_eq!(scan.projects, vec![root.clone()]);
+        assert!(scan.stopped.is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn going_deeper_keeps_the_limits_of_the_search() {
+        // T057, CA-5: ignored folders and the maximum depth hold below a project folder too,
+        // for the notice and for "Procurar também nas subpastas".
+        let root = scratch("limits");
+        fs::write(root.join("package.json"), "{}").unwrap();
+        let ignored = root.join("node_modules").join("pacote");
+        fs::create_dir_all(&ignored).unwrap();
+        fs::write(ignored.join("package.json"), "{}").unwrap();
+        let mut deep = root.clone();
+        for level in 0..10 {
+            deep = deep.join(format!("n{level}"));
+        }
+        fs::create_dir_all(&deep).unwrap();
+        fs::write(deep.join("package.json"), "{}").unwrap();
+        let source = FilesystemProjectSource::new(vec![root.clone()]);
+        assert!(source.scan().unwrap().stopped.is_empty());
+        let deeper = source
+            .with_deep_roots(std::slice::from_ref(&root))
+            .scan()
+            .unwrap();
+        assert_eq!(deeper.projects, vec![root.clone()]);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn going_deeper_never_follows_symbolic_links() {
+        let root = scratch("links");
+        let outside = scratch("links-target");
+        fs::write(root.join("package.json"), "{}").unwrap();
+        fs::write(outside.join("package.json"), "{}").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("atalho")).unwrap();
+        let source = FilesystemProjectSource::new(vec![root.clone()]);
+        assert!(source.scan().unwrap().stopped.is_empty());
+        let deeper = source
+            .with_deep_roots(std::slice::from_ref(&root))
+            .scan()
+            .unwrap();
+        assert_eq!(deeper.projects, vec![root.clone()]);
+        fs::remove_dir_all(root).unwrap();
+        fs::remove_dir_all(outside).unwrap();
     }
 
     #[test]
