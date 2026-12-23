@@ -6,6 +6,10 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ## [Não publicado]
 
+### Alterado
+
+- Revisão visual antes da beta: uma escala única de títulos (página, grupo e seção) em todas as telas; na lista de Projetos, o nome, o estado, o endereço e as ações de cada linha ficam alinhados; a coluna **Endereço** tem título e mostra **Sem endereço** quando o projeto não tem site; em **O que roda**, a porta aparece como **Porta 3000** ou **Sem porta**; botões principais com o mesmo azul em todo o app; a etiqueta da linguagem tem a mesma cor na lista e na página do projeto; **Configurações** ganha título e frase, como as outras telas, e os logs salvos ficam num cartão; o campo de busca da **Ajuda** ganha borda; a barra do topo deixa de repetir o nome da página; o número de projetos na barra recolhida não cruza mais a borda do ícone.
+
 ### Adicionado
 
 - Base da telemetria opcional (fase 1): consentimento, identificador aleatório de instalação, cinco eventos sem dados de projeto e envio em lotes com limites. **Nas versões publicadas ela fica oculta e inativa:** o executável não tem destino de coleta, a opção não aparece e nada é coletado nem enviado. Detalhes em `docs/DETALHES-TECNICOS.md`.

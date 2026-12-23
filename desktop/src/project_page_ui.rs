@@ -229,7 +229,7 @@ impl LocalCodePilot {
             has_install_logs,
             database: self.database_card_extras(&project.path),
         };
-        let open = notice::heading_disclosure(
+        let open = notice::disclosure(
             ui,
             technical_key(&project.path),
             "Comandos, caminhos e diagnóstico",
@@ -279,8 +279,13 @@ impl LocalCodePilot {
                             .size(theme::TEXT_TITLE + 4.0),
                     )
                     .on_hover_text(display_path(&project.path));
-                    for (label, color) in card_badges(project) {
-                        ui.label(RichText::new(label).color(color).size(theme::TEXT_DETAIL));
+                    // Muted, like the type in the list: the same label in the same colour (T052).
+                    for (label, _) in card_badges(project) {
+                        ui.label(
+                            RichText::new(label)
+                                .color(theme::MUTED)
+                                .size(theme::TEXT_DETAIL),
+                        );
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let name = if favorite {

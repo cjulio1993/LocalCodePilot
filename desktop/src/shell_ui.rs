@@ -101,17 +101,14 @@ impl LocalCodePilot {
                                     .add_enabled(
                                         !installing,
                                         egui::Button::new("Atualizar agora")
-                                            .fill(theme::PRIMARY.gamma_multiply(0.72)),
+                                            .fill(theme::PRIMARY_FILL),
                                     )
                                     .clicked()
                             {
                                 start_install = true;
                             }
                         } else if ui
-                            .add(
-                                egui::Button::new("Baixar atualização")
-                                    .fill(theme::PRIMARY.gamma_multiply(0.72)),
-                            )
+                            .add(egui::Button::new("Baixar atualização").fill(theme::PRIMARY_FILL))
                             .clicked()
                         {
                             ui.ctx().open_url(egui::OpenUrl::new_tab(
@@ -361,7 +358,8 @@ impl LocalCodePilot {
         if collapsed {
             if let Some(count) = projects {
                 ui.painter().text(
-                    response.rect.right_top() + egui::vec2(-4.0, 3.0),
+                    // Inside the button: at the corner the number crossed its rounded border (T052).
+                    response.rect.right_top() + egui::vec2(-7.0, 5.0),
                     egui::Align2::RIGHT_TOP,
                     count.to_string(),
                     egui::FontId::proportional(10.0),
@@ -385,8 +383,8 @@ impl LocalCodePilot {
                     .stroke(Stroke::new(1.0_f32, theme::BORDER)),
             )
             .show(root_ui, |ui| {
+                // No page name here: every page already starts with its title (T052).
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(self.page_title()).size(13.0));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         Frame::new()
                             .fill(Color32::from_rgb(38, 53, 82))
@@ -401,15 +399,6 @@ impl LocalCodePilot {
                     });
                 });
             });
-    }
-
-    pub(super) fn page_title(&self) -> &'static str {
-        match self.page {
-            Page::Projects | Page::Project => "Projetos",
-            Page::Environment => "Ambiente",
-            Page::Help => "Ajuda",
-            Page::Settings => "Configurações",
-        }
     }
 
     /// CA-5: updating closes the app and ends the processes it manages. Containers started
@@ -513,6 +502,18 @@ impl LocalCodePilot {
     }
 
     pub(super) fn settings_page(&mut self, ui: &mut egui::Ui) {
+        // A title and a sentence, like the other pages (T052).
+        ui.label(
+            RichText::new("Configurações")
+                .strong()
+                .size(theme::TEXT_PAGE),
+        );
+        ui.label(
+            RichText::new("Ajuste atualizações, logs e preferências do aplicativo.")
+                .color(theme::MUTED)
+                .size(theme::TEXT_BODY),
+        );
+        ui.add_space(16.0);
         self.config_recovery_section(ui);
         let available_update = self.update_session.available.clone();
         let automatic_update = available_update
@@ -552,7 +553,7 @@ impl LocalCodePilot {
                             .add_enabled(
                                 !updating,
                                 egui::Button::new("Atualizar agora")
-                                    .fill(theme::PRIMARY.gamma_multiply(0.72)),
+                                    .fill(theme::PRIMARY_FILL),
                             )
                             .clicked()
                     {
@@ -563,7 +564,7 @@ impl LocalCodePilot {
                         && ui
                             .add(
                                 egui::Button::new("Baixar atualização")
-                                    .fill(theme::PRIMARY.gamma_multiply(0.72)),
+                                    .fill(theme::PRIMARY_FILL),
                             )
                             .clicked()
                     {
@@ -637,13 +638,23 @@ impl LocalCodePilot {
         // The languages moved to Ambiente (T037.05).
         ui.add_space(24.0);
         ui.heading("Logs e histórico");
-        ui.add_space(8.0);
-        let clear = components::settings_row(
-            ui,
-            "Logs salvos",
-            "Remove os logs de serviços e de preparação salvos neste computador. Não interrompe projetos em execução.",
-            |ui| ui.button("Limpar histórico").clicked(),
-        );
+        ui.add_space(12.0);
+        // In a card, like Atualizações (T052).
+        let clear = Frame::new()
+            .fill(theme::SURFACE)
+            .stroke(Stroke::new(1.0, theme::BORDER))
+            .corner_radius(10)
+            .inner_margin(Margin::same(16))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                components::settings_row(
+                    ui,
+                    "Logs salvos",
+                    "Remove os logs de serviços e de preparação salvos neste computador. Não interrompe projetos em execução.",
+                    |ui| ui.button("Limpar histórico").clicked(),
+                )
+            })
+            .inner;
         if clear {
             self.confirm_clear_history = true;
         }

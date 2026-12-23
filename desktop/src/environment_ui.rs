@@ -7,7 +7,7 @@ use super::*;
 
 impl LocalCodePilot {
     pub(super) fn environment_page(&mut self, ui: &mut egui::Ui) {
-        ui.label(RichText::new("Ambiente").strong().size(24.0));
+        ui.label(RichText::new("Ambiente").strong().size(theme::TEXT_PAGE));
         ui.label(
             RichText::new("O que este computador tem para os seus projetos.")
                 .color(theme::MUTED)
@@ -252,7 +252,7 @@ impl LocalCodePilot {
 
 /// The title of one of the two groups of Ambiente, with what the app does there.
 fn group_title(ui: &mut egui::Ui, title: &str, explanation: &str) {
-    ui.label(RichText::new(title).strong().size(theme::TEXT_TITLE + 2.0));
+    ui.label(RichText::new(title).strong().size(theme::TEXT_GROUP));
     ui.label(
         RichText::new(explanation)
             .color(theme::MUTED)

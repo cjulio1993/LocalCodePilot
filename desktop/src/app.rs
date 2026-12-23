@@ -988,7 +988,7 @@ impl LocalCodePilot {
         let mut refresh = false;
         let mut toggle_roots = false;
         let mut summary = |ui: &mut egui::Ui| {
-            ui.label(RichText::new("Projetos").strong().size(22.0));
+            ui.label(RichText::new("Projetos").strong().size(theme::TEXT_PAGE));
             ui.add_space(4.0);
             ui.label(
                 RichText::new(format!("{} ·", project_count_text(self.projects.len())))
@@ -1448,7 +1448,7 @@ fn update_failure_panel(
             }
         } else if let Some((url, label)) = release
             && ui
-                .add(egui::Button::new(label).fill(theme::PRIMARY.gamma_multiply(0.72)))
+                .add(egui::Button::new(label).fill(theme::PRIMARY_FILL))
                 .clicked()
         {
             ui.ctx().open_url(egui::OpenUrl::new_tab(url));

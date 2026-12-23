@@ -432,10 +432,7 @@ impl LocalCodePilot {
                     }
                     if matches!(&status, DependencyInstallStatus::Failed { .. })
                         && ui
-                            .add(
-                                egui::Button::new("Tentar de novo")
-                                    .fill(theme::PRIMARY.gamma_multiply(0.72)),
-                            )
+                            .add(egui::Button::new("Tentar de novo").fill(theme::PRIMARY_FILL))
                             .clicked()
                     {
                         retry = true;
@@ -652,7 +649,11 @@ impl LocalCodePilot {
                                 .is_some_and(|history| !history.logs.is_empty());
                         let port_text = assigned_port
                             .or(command.expected_port)
-                            .map_or_else(|| "—".to_owned(), |port| port.value().to_string());
+                            // In words: a bare dash or number read as a loose mark (T052).
+                            .map_or_else(
+                                || "Sem porta".to_owned(),
+                                |port| format!("Porta {}", port.value()),
+                            );
                         Frame::new()
                             .fill(theme::BACKGROUND)
                             .stroke(Stroke::new(1.0, theme::BORDER.gamma_multiply(0.6)))
@@ -737,7 +738,7 @@ impl LocalCodePilot {
                                                             "Iniciar"
                                                         }
                                                     )))
-                                                    .fill(theme::PRIMARY.gamma_multiply(0.72)),
+                                                    .fill(theme::PRIMARY_FILL),
                                                 );
                                                 if start.clicked() {
                                                     action = Some(ProcessAction::Start(
@@ -791,16 +792,14 @@ impl LocalCodePilot {
                                             }
                                         });
                                     });
-                                    let (size, layout) = column(56.0);
+                                    let (size, layout) = column(84.0);
                                     ui.allocate_ui_with_layout(size, layout, |ui| {
                                         ui.set_min_width(size.x);
                                         ui.label(
                                             RichText::new(&port_text)
-                                                .monospace()
                                                 .color(theme::MUTED)
                                                 .size(theme::TEXT_DETAIL),
-                                        )
-                                        .on_hover_text("Porta");
+                                        );
                                     });
                                     if !narrow {
                                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1049,10 +1048,9 @@ impl LocalCodePilot {
                                     });
                                 }
                             });
-                        ui.add_space(4.0);
                     }
                 });
-            ui.add_space(12.0);
+            // No trailing space: the next section of the page adds its own (T052).
         }
         match action {
             Some(ProcessAction::Start(id)) => self.start_process(&id),

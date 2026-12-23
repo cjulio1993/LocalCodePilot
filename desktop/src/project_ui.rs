@@ -1581,10 +1581,12 @@ impl RowColumns {
     /// narrow when no visible row has an address (CA-6). Name and state share the rest; when
     /// they would be too narrow, each row stacks its parts instead.
     fn for_width(width: f32, actions: f32, any_address: bool, spacing: f32) -> Self {
+        // Always titled "Endereço" (T052): a narrow untitled column showed a loose dash.
+        // Without addresses it keeps the room of "Sem endereço" only.
         let address = if any_address {
             (width * 0.15).clamp(110.0, 180.0)
         } else {
-            24.0
+            96.0
         };
         let rest = width - actions - address - spacing * 3.0;
         let name = (rest * 0.42).max(0.0);
@@ -1615,6 +1617,13 @@ fn row_actions_width(ui: &egui::Ui, summary: &ProjectSummary) -> f32 {
     main + spacing + super::button_width(ui, "Detalhes") + 4.0
 }
 
+/// The height of a row's buttons: the first line of every column takes it (T052).
+fn row_line_height(ui: &egui::Ui) -> f32 {
+    let button =
+        ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y;
+    button.max(ui.spacing().interact_size.y)
+}
+
 /// A fixed-width column of a row, top-aligned.
 fn row_column<R>(ui: &mut egui::Ui, width: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     ui.allocate_ui_with_layout(egui::vec2(width, 0.0), Layout::top_down(Align::Min), |ui| {
@@ -1636,15 +1645,10 @@ fn table_header(ui: &mut egui::Ui, columns: RowColumns) {
         );
     };
     ui.add_space(4.0);
-    ui.horizontal(|ui| {
+    ui.horizontal_top(|ui| {
         row_column(ui, columns.name, |ui| title(ui, "Projeto"));
         row_column(ui, columns.state, |ui| title(ui, "Estado"));
-        // A narrow address column has no room for its title, and nothing to show.
-        row_column(ui, columns.address, |ui| {
-            if columns.address > 60.0 {
-                title(ui, "Endereço");
-            }
-        });
+        row_column(ui, columns.address, |ui| title(ui, "Endereço"));
         row_column(ui, columns.actions, |ui| title(ui, "Ação"));
     });
 }
@@ -1671,9 +1675,10 @@ fn name_cell(
     project: &Project,
     folder: Option<&str>,
     found: Option<&str>,
+    line: f32,
     action: &mut Option<ProjectCardAction>,
 ) {
-    ui.horizontal(|ui| {
+    first_line(ui, line, |ui| {
         if project_name_link(ui, &project.name, theme::TEXT_BODY + 1.0, &project.path) {
             *action = Some(ProjectCardAction::OpenProject(project.path.clone()));
         }
@@ -1696,8 +1701,8 @@ fn name_cell(
 }
 
 /// The state in words (with its icon), the site check and the reason in up to 2 lines.
-fn state_cell(ui: &mut egui::Ui, summary: &ProjectSummary) {
-    ui.horizontal_wrapped(|ui| {
+fn state_cell(ui: &mut egui::Ui, summary: &ProjectSummary, line: f32) {
+    first_line(ui, line, |ui| {
         state_badge(ui, summary);
         if let Some(http) = summary.http {
             http_badge(ui, http);
@@ -1710,9 +1715,39 @@ fn state_cell(ui: &mut egui::Ui, summary: &ProjectSummary) {
 }
 
 /// The address: a link that opens the site while the project runs.
-fn address_cell(ui: &mut egui::Ui, summary: &ProjectSummary) -> Option<ProjectCardAction> {
+fn address_cell(
+    ui: &mut egui::Ui,
+    summary: &ProjectSummary,
+    line: f32,
+) -> Option<ProjectCardAction> {
+    first_line(ui, line, |ui| address_link(ui, summary)).inner
+}
+
+/// The first line of a cell, as tall as the row's buttons and centred on them, so the name,
+/// the state, the address and the actions of a row line up (T052). Stacked rows pass 0.
+fn first_line<R>(
+    ui: &mut egui::Ui,
+    height: f32,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), height),
+        Layout::left_to_right(Align::Center),
+        |ui| {
+            ui.set_min_height(height);
+            add(ui)
+        },
+    )
+}
+
+/// The address text: a link while the project runs, else muted text or a dash.
+fn address_link(ui: &mut egui::Ui, summary: &ProjectSummary) -> Option<ProjectCardAction> {
     let Some(url) = &summary.url else {
-        ui.label(RichText::new("—").color(theme::MUTED));
+        ui.label(
+            RichText::new("Sem endereço")
+                .color(theme::MUTED)
+                .size(theme::TEXT_DETAIL),
+        );
         return None;
     };
     let text = short_url(url);
@@ -1800,13 +1835,16 @@ fn project_table_row(
             // Compact rows, like a table.
             ui.spacing_mut().item_spacing.y = 2.0;
             if columns.wide {
-                ui.horizontal(|ui| {
+                let line = row_line_height(ui);
+                // Top-aligned: `horizontal` centres each column on the tallest one, which moved
+                // the name above the buttons. Each first line is as tall as the buttons instead.
+                ui.horizontal_top(|ui| {
                     row_column(ui, columns.name, |ui| {
-                        name_cell(ui, project, folder, found, &mut action);
+                        name_cell(ui, project, folder, found, line, &mut action);
                     });
-                    row_column(ui, columns.state, |ui| state_cell(ui, summary));
+                    row_column(ui, columns.state, |ui| state_cell(ui, summary, line));
                     row_column(ui, columns.address, |ui| {
-                        if let Some(selected) = address_cell(ui, summary) {
+                        if let Some(selected) = address_cell(ui, summary, line) {
                             action = Some(selected);
                         }
                     });
@@ -1815,10 +1853,10 @@ fn project_table_row(
                     });
                 });
             } else {
-                name_cell(ui, project, folder, found, &mut action);
-                state_cell(ui, summary);
+                name_cell(ui, project, folder, found, 0.0, &mut action);
+                state_cell(ui, summary, 0.0);
                 if summary.url.is_some()
-                    && let Some(selected) = address_cell(ui, summary)
+                    && let Some(selected) = address_cell(ui, summary, 0.0)
                 {
                     action = Some(selected);
                 }
@@ -2412,9 +2450,9 @@ mod tests {
         let used = columns.name + columns.state + columns.address + columns.actions + 3.0 * 8.0;
         assert!(used <= 700.0 + 0.5, "{columns:?}");
         assert_eq!(columns.actions, 260.0);
-        // Without addresses the column shrinks and gives the space back.
+        // Without addresses the column keeps only the room of "Sem endereço".
         let none = RowColumns::for_width(700.0, 260.0, false, 8.0);
-        assert!(none.address < 30.0 && none.name > columns.name);
+        assert!(none.address < columns.address && none.name > columns.name);
         // Too narrow for name and state next to the actions: the rows stack.
         assert!(!RowColumns::for_width(600.0, 260.0, true, 8.0).wide);
     }

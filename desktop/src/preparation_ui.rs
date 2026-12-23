@@ -476,7 +476,7 @@ impl LocalCodePilot {
                     if ui
                         .add(
                             egui::Button::new(plan_confirm_label(&plan))
-                                .fill(theme::PRIMARY.gamma_multiply(0.72)),
+                                .fill(theme::PRIMARY_FILL),
                         )
                         .clicked()
                     {
@@ -662,7 +662,7 @@ impl LocalCodePilot {
                         if ui
                             .add(
                                 egui::Button::new("Testar em cópia isolada")
-                                    .fill(theme::PRIMARY.gamma_multiply(0.72)),
+                                    .fill(theme::PRIMARY_FILL),
                             )
                             .clicked()
                         {
