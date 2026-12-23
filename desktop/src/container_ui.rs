@@ -1171,6 +1171,11 @@ impl LocalCodePilot {
         }
     }
 
+    /// The containers the last check saw.
+    pub(super) fn runtime_containers(&self) -> &[RuntimeContainer] {
+        &self.container_state.runtime_containers
+    }
+
     pub(super) fn project_container_status(&self, project: &Path) -> (bool, Option<String>) {
         let running = self
             .container_state

@@ -8,6 +8,7 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ### Corrigido
 
+- A busca e a lista de Projetos continuam respondendo com milhares de projetos.
 - A **Ajuda**, a lista de **Projetos** e a **página de um projeto** respondem rápido com muitos projetos e ambientes Compose; antes, a janela podia ficar sem responder.
   - Na Ajuda, a contagem de projetos com problema refazia o agrupamento dos containers uma vez para cada projeto, a cada quadro. Num teste local com 240 projetos e 150 ambientes, um quadro levava 17,8 s; agora, menos de 30 ms.
   - O agrupamento comparava as pastas normalizando os dois caminhos a cada comparação; agora cada pasta é normalizada uma vez. No mesmo teste local, o pior quadro da página do projeto caiu de 417 ms para 45 ms, e o da lista, de 132 ms para 47 ms.

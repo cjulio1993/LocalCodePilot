@@ -1,6 +1,7 @@
 use crate::{runtimes::RuntimeKind, technologies::TechnologyKind};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashSet,
     fs,
     path::{Path, PathBuf},
     time::SystemTime,
@@ -108,6 +109,10 @@ fn latest_modified_at(root: &Path) -> Option<SystemTime> {
 #[derive(Debug, Default)]
 pub struct ProjectCatalog {
     projects: Vec<Project>,
+    /// The resolved folder of each project, so adding one is a lookup, not a comparison with
+    /// every earlier project (that was quadratic, with two `canonicalize` calls per pair,
+    /// and made the search take 17 s with 3,000 projects: T066, #234).
+    seen: HashSet<PathBuf>,
 }
 
 impl ProjectCatalog {
@@ -120,11 +125,8 @@ impl ProjectCatalog {
     }
 
     pub fn add(&mut self, project: Project) -> bool {
-        if self
-            .projects
-            .iter()
-            .any(|current| same_path(&current.path, &project.path))
-        {
+        let key = resolved(&project.path);
+        if !self.seen.insert(key) {
             return false;
         }
         self.projects.push(project);
@@ -148,17 +150,24 @@ impl ProjectCatalog {
     }
 }
 
-fn same_path(left: &Path, right: &Path) -> bool {
-    match (left.canonicalize(), right.canonicalize()) {
-        (Ok(left), Ok(right)) => left == right,
-        _ => left == right,
-    }
+fn resolved(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::technologies::TechnologyKind;
+
+    #[test]
+    fn a_folder_that_cannot_be_resolved_is_still_added_once() {
+        let missing = std::env::temp_dir().join("lcp-t066-pasta-que-nao-existe");
+        let mut catalog = ProjectCatalog::default();
+        assert!(catalog.add(Project::new(missing.clone(), vec![])));
+        assert!(!catalog.add(Project::new(missing.clone(), vec![])));
+        assert!(catalog.add(Project::new(missing.join("outra"), vec![])));
+        assert_eq!(catalog.projects().len(), 2);
+    }
 
     #[test]
     fn catalog_rejects_duplicate_paths() {
