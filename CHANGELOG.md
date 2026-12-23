@@ -6,6 +6,8 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ## [Não publicado]
 
+## [1.0.0-rc.1] - 2026-12-23
+
 ### Alterado
 
 - Estados mais claros:
@@ -479,7 +481,8 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 - Automação de release com pacote ZIP e arquivo de verificação SHA-256.
 - Etapa opcional de assinatura Authenticode por Microsoft Artifact Signing.
 
-[Não publicado]: https://github.com/cjulio1993/LocalCodePilot/compare/v1.0.0-beta.1...HEAD
+[Não publicado]: https://github.com/cjulio1993/LocalCodePilot/compare/v1.0.0-rc.1...HEAD
+[1.0.0-rc.1]: https://github.com/cjulio1993/LocalCodePilot/compare/v1.0.0-beta.1...v1.0.0-rc.1
 [1.0.0-beta.1]: https://github.com/cjulio1993/LocalCodePilot/compare/v1.0.0-alpha.3...v1.0.0-beta.1
 [1.0.0-alpha.3]: https://github.com/cjulio1993/LocalCodePilot/compare/v1.0.0-alpha.2...v1.0.0-alpha.3
 [1.0.0-alpha.2]: https://github.com/cjulio1993/LocalCodePilot/compare/v1.0.0-alpha.1...v1.0.0-alpha.2

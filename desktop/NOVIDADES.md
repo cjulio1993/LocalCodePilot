@@ -10,6 +10,12 @@ O app mostra esta lista uma vez depois de atualizar, em "LocalCodePilot atualiza
 
 O CI falha se a versão do app não tiver a sua seção válida aqui.
 
+## 1.0.0-rc.1
+
+- Pastas desconectadas continuam configuradas; uma pasta ilegível não interrompe a busca nas outras.
+- Iniciar pode instalar as dependências que faltam, com sua confirmação, e depois iniciar o projeto.
+- Durante o preparo do banco de dados, você pode selecionar Cancelar o preparo.
+
 ## 1.0.0-beta.1
 
 - Bancos configurados por URL de conexão (Prisma, Symfony, Rails) e pelos nomes de Node são reconhecidos.
