@@ -852,6 +852,9 @@ pub(super) struct ContainerState {
     filter: String,
     /// Turning on a stopped engine after the person confirms (T026).
     engine_start: EngineStartState,
+    /// After a container action, the quick read of the containers comes first and the full
+    /// one (projects, engines, Compose names) right after it (O-3, T055).
+    full_after_runtime: bool,
 }
 
 impl Default for ContainerState {
@@ -874,6 +877,7 @@ impl Default for ContainerState {
             error: None,
             filter: String::new(),
             engine_start: EngineStartState::default(),
+            full_after_runtime: false,
         }
     }
 }
@@ -1268,6 +1272,14 @@ impl LocalCodePilot {
         self.start_container_refresh(ctx, ContainerRefresh::Full);
     }
 
+    /// After Parar, Iniciar and the like: the state of the containers first, so the card shows
+    /// what the engine says in seconds, then the full read. The card only changes with a real
+    /// read, never because the command returned (O-3, T055).
+    fn refresh_after_container_action(&mut self, ctx: egui::Context) {
+        self.container_state.full_after_runtime = true;
+        self.start_container_refresh(ctx, ContainerRefresh::RuntimeOnly);
+    }
+
     fn start_container_refresh(&mut self, ctx: egui::Context, scope: ContainerRefresh) {
         self.container_state.last_refresh = Some(std::time::Instant::now());
         let directories = self
@@ -1416,6 +1428,13 @@ impl LocalCodePilot {
                     }
                     self.container_state.runtime_containers = containers;
                     self.container_state.pending = None;
+                    // The quick read after an action is in: the full one follows. A full read
+                    // that arrived meanwhile already covers it.
+                    if std::mem::take(&mut self.container_state.full_after_runtime)
+                        && !engines_checked
+                    {
+                        self.start_container_refresh(ctx.clone(), ContainerRefresh::Full);
+                    }
                     if engines_checked {
                         self.settle_engine_verification(std::time::Instant::now());
                     }
@@ -1501,7 +1520,7 @@ impl LocalCodePilot {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
         if refresh_after_action {
-            self.refresh_containers(ctx.clone());
+            self.refresh_after_container_action(ctx.clone());
         }
         // Outside Containers the result panel is not visible, so failures are told here too.
         if let Some(message) = finished.flatten().filter(|message| {
