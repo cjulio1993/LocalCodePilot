@@ -162,6 +162,17 @@ enum Page {
 }
 
 impl Page {
+    /// The page in the words of the menu, for the slowness log (T064).
+    fn spoken_name(self) -> &'static str {
+        match self {
+            Self::Projects => "Projetos",
+            Self::Environment => "Ambiente",
+            Self::Help => "Ajuda",
+            Self::Settings => "Configurações",
+            Self::Project => "página de um projeto",
+        }
+    }
+
     fn key(self) -> &'static str {
         match self {
             Self::Projects => "projects",
@@ -530,11 +541,17 @@ enum DiscoveryEvent {
     Projects(Vec<Project>, Vec<PathBuf>, Vec<PathBuf>),
     Processes(Vec<ProjectProcess>),
     Environments(HashMap<PathBuf, ProjectEnvironment>),
+    /// The PATH as Windows has it now, read off the window's thread (T064).
+    EnvironmentPath(Option<OsString>),
     Failed(String),
 }
 
 pub struct LocalCodePilot {
     page: Page,
+    /// Registro de lentidão (T064): the steps of the frame being drawn.
+    frame_clock: Option<crate::slow_frames::FrameClock>,
+    /// Until the first frame is drawn: the steps of the opening.
+    opening: Option<crate::slow_frames::FrameClock>,
     /// Process rows of the project page with their details open (T037.02).
     expanded_processes: HashSet<String>,
     /// The project whose page is open (T038.01).
@@ -620,8 +637,12 @@ pub struct LocalCodePilot {
 
 impl LocalCodePilot {
     pub fn new(cc: &eframe::CreationContext<'_>, startup_update: updates::StartupUpdate) -> Self {
+        // Registro de lentidão (T064): the opening, from the launch to the first frame.
+        let mut opening = crate::slow_frames::FrameClock::starting_at(crate::slow_frames::launch());
+        opening.mark("janela");
         theme::configure(&cc.egui_ctx);
         theme::install_fonts(&cc.egui_ctx);
+        opening.mark("fontes");
         let default_source = FilesystemProjectSource::common_locations();
         let (loaded_roots, roots_recovery) = config::load_scan_roots();
         let (saved_roots, scan_root_migration) =
@@ -634,8 +655,13 @@ impl LocalCodePilot {
         let source =
             FilesystemProjectSource::new(scan_roots.clone()).with_deep_roots(&deep_scan_roots);
         let unavailable_roots = source.unavailable().to_vec();
+        opening.mark("pastas de busca");
         let cached_projects = config::load_project_cache();
-        let environment_path = refreshed_environment_path().ok();
+        opening.mark("lista guardada");
+        // The PATH as Windows has it now comes from PowerShell, which can take seconds on a
+        // computer with corporate antivirus: the search reads it, and the window opens with the
+        // app's own PATH meanwhile (T064).
+        let environment_path: Option<OsString> = None;
         // A clean install has no saved state yet: the news of an update never show there.
         let state_existed = config::workspace_state_exists();
         let (mut workspace_state, state_recovery) = config::load_workspace_state();
@@ -673,6 +699,7 @@ impl LocalCodePilot {
         let receiver = spawn_discovery(
             source,
             environment_path.clone(),
+            true,
             workspace_state.custom_commands.clone(),
             cc.egui_ctx.clone(),
         );
@@ -714,8 +741,11 @@ impl LocalCodePilot {
         let update_check = (now.saturating_sub(workspace_state.last_update_check)
             >= updates::CHECK_INTERVAL_SECONDS)
             .then(|| updates::spawn_update_check(cc.egui_ctx.clone()));
+        opening.mark("estado");
         Self {
             page,
+            frame_clock: None,
+            opening: Some(opening),
             projects: cached_projects,
             expanded_processes: HashSet::new(),
             open_project: None,
@@ -909,6 +939,11 @@ impl LocalCodePilot {
                 self.managed.port_conflicts.clear();
                 self.managed.failures.clear();
             }
+            Ok(DiscoveryEvent::EnvironmentPath(path)) => {
+                if path.is_some() {
+                    self.environment_path = path;
+                }
+            }
             Ok(DiscoveryEvent::Environments(environments)) => {
                 self.project_environments = environments;
                 self.discovery = None;
@@ -958,6 +993,7 @@ impl LocalCodePilot {
         self.discovery = Some(spawn_discovery(
             self.project_source(),
             self.environment_path.clone(),
+            self.environment_path.is_none(),
             self.workspace_state.custom_commands.clone(),
             ctx.clone(),
         ));
@@ -976,6 +1012,7 @@ impl LocalCodePilot {
         self.discovery = Some(spawn_discovery(
             self.project_source(),
             self.environment_path.clone(),
+            self.environment_path.is_none(),
             self.workspace_state.custom_commands.clone(),
             ctx.clone(),
         ));
@@ -1000,6 +1037,7 @@ impl LocalCodePilot {
         self.discovery = Some(spawn_discovery(
             self.project_source(),
             self.environment_path.clone(),
+            self.environment_path.is_none(),
             self.workspace_state.custom_commands.clone(),
             ctx.clone(),
         ));
@@ -1019,6 +1057,7 @@ impl LocalCodePilot {
         self.discovery = Some(spawn_discovery(
             self.project_source(),
             self.environment_path.clone(),
+            self.environment_path.is_none(),
             self.workspace_state.custom_commands.clone(),
             ctx.clone(),
         ));
@@ -1038,6 +1077,7 @@ impl LocalCodePilot {
         self.discovery = Some(spawn_discovery(
             self.project_source(),
             self.environment_path.clone(),
+            self.environment_path.is_none(),
             self.workspace_state.custom_commands.clone(),
             ctx.clone(),
         ));
@@ -1379,29 +1419,77 @@ impl LocalCodePilot {
     }
 }
 
+impl LocalCodePilot {
+    /// Registro de lentidão (T064): ends a step of the frame being drawn.
+    fn mark(&mut self, step: &'static str) {
+        if let Some(clock) = self.frame_clock.as_mut() {
+            clock.mark(step);
+        }
+    }
+
+    /// Writes the frame (and, once, the opening) to the log when it was slow.
+    fn finish_frame_clock(&mut self) {
+        let what = format!(
+            "{} · {} projetos",
+            self.page.spoken_name(),
+            self.projects.len()
+        );
+        if let Some(clock) = self.frame_clock.take()
+            && let Some(line) = clock.report(&what)
+        {
+            crate::slow_frames::record(&line);
+        }
+        if let Some(mut opening) = self.opening.take() {
+            opening.mark("primeiro quadro");
+            if let Some(line) = opening.report(&format!("abertura · {what}")) {
+                crate::slow_frames::record(&line);
+            }
+        }
+    }
+}
+
 impl eframe::App for LocalCodePilot {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.frame_clock = Some(crate::slow_frames::FrameClock::start());
         self.poll_discovery(ctx);
+        self.mark("poll_discovery");
         self.poll_environment_plan();
+        self.mark("poll_environment_plan");
         self.poll_dependency_installs(ctx);
+        self.mark("poll_dependency_installs");
         self.poll_laravel_migration(ctx);
+        self.mark("poll_laravel_migration");
         self.poll_processes(ctx);
+        self.mark("poll_processes");
         self.poll_builds(ctx);
+        self.mark("poll_builds");
         self.poll_update_check();
+        self.mark("poll_update_check");
         self.poll_update_install(ctx);
+        self.mark("poll_update_install");
         self.poll_migrations();
+        self.mark("poll_migrations");
         self.poll_containers(ctx);
+        self.mark("poll_containers");
         self.poll_engine_start(ctx);
+        self.mark("poll_engine_start");
         self.poll_languages(ctx);
+        self.mark("poll_languages");
         self.poll_database_jobs(ctx);
+        self.mark("poll_database_jobs");
         self.poll_telemetry();
+        self.mark("poll_telemetry");
         self.persist_workspace_state(false);
+        self.mark("persist_workspace_state");
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.sidebar(ui);
+        self.mark("menu");
         self.topbar(ui);
+        self.mark("barra superior");
         self.content(ui);
+        self.mark("página");
         self.show_terminal(ui);
         self.show_environment_plan_confirmation(ui);
         self.show_whats_new(ui);
@@ -1416,6 +1504,8 @@ impl eframe::App for LocalCodePilot {
         self.migration_confirmation(ui);
         self.show_database_confirmation(ui);
         self.show_notification(ui);
+        self.mark("janelas");
+        self.finish_frame_clock();
     }
 }
 
@@ -1455,9 +1545,11 @@ impl Drop for LocalCodePilot {
     }
 }
 
+/// `refresh_path`: read the PATH as Windows has it now first, and send it back (T064).
 fn spawn_discovery(
     source: FilesystemProjectSource,
     environment_path: Option<OsString>,
+    refresh_path: bool,
     custom_commands: Vec<CustomCommand>,
     repaint: egui::Context,
 ) -> Receiver<DiscoveryEvent> {
@@ -1471,6 +1563,13 @@ fn spawn_discovery(
             repaint.request_repaint();
             return;
         }
+        let environment_path = if refresh_path {
+            let refreshed = refreshed_environment_path().ok();
+            let _ = sender.send(DiscoveryEvent::EnvironmentPath(refreshed.clone()));
+            refreshed.or(environment_path)
+        } else {
+            environment_path
+        };
         let scan = match source.scan() {
             Ok(scan) => scan,
             Err(error) => {

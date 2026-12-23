@@ -171,6 +171,13 @@ const SECTIONS: &[HelpSection] = &[
                 ),
             ),
             Block::Anchor(
+                "app-lento",
+                &Block::Item(
+                    "O app ficou lento ou parou de responder",
+                    "o LocalCodePilot anota no arquivo lentidao.log, na pasta de configurações dele (no Windows, %APPDATA%\\LocalCodePilot), quando um quadro da janela leva 500 ms ou mais, com o tempo de cada etapa. O arquivo guarda só tempos, nomes das etapas, a página e o número de projetos, sem caminhos, nomes de projetos nem logs. Confira o arquivo antes de compartilhá-lo e envie-o ao suporte.",
+                ),
+            ),
+            Block::Anchor(
                 "configuracoes-ilegiveis",
                 &Block::Text(CONFIG_RECOVERY_HELP),
             ),

@@ -999,6 +999,20 @@ impl LocalCodePilot {
     }
 
     pub(super) fn project_summary(&self, project: &Project) -> ProjectSummary {
+        let catalog = self.container_catalog();
+        let names = self.compose_name_map();
+        let overview = self.container_overview(&catalog, &names);
+        self.project_summary_in(project, &overview, None)
+    }
+
+    /// The summary with the container grouping (and the distinguishing folders) the list
+    /// already built: building them for each row made a long list slow (T064).
+    fn project_summary_in(
+        &self,
+        project: &Project,
+        overview: &localcodepilot_core::container_groups::ContainerOverview,
+        folders: Option<&HashMap<PathBuf, String>>,
+    ) -> ProjectSummary {
         let fallback = ProjectEnvironment::default();
         let environment = self
             .project_environments
@@ -1075,7 +1089,9 @@ impl LocalCodePilot {
             has_containers: project.technologies.contains(&TechnologyKind::Containers),
             container_running,
             container_stop_here: container_running
-                && self.card_container_stop(&project.path).is_some(),
+                && self
+                    .card_container_stop_in(overview, &project.path)
+                    .is_some(),
             container_url: container_url.as_deref(),
             languages: &project.runtimes,
             database_step: self
@@ -1121,7 +1137,7 @@ impl LocalCodePilot {
         // until it is solved (T038, CA-5 and CA-6).
         if summary.primary == PrimaryAction::StartWithContainers
             && let container_ui::CardStart::Blocked(reason) =
-                self.card_container_start(&project.path)
+                self.card_container_start_in(overview, &project.path, folders)
         {
             summary.reason = Some(reason.to_owned());
             summary.primary = PrimaryAction::Details;
@@ -1184,6 +1200,10 @@ impl LocalCodePilot {
 
     fn summaries(&self) -> Summaries {
         let query = self.search.trim().to_lowercase();
+        let catalog = self.container_catalog();
+        let names = self.compose_name_map();
+        let overview = self.container_overview(&catalog, &names);
+        let folders = self.distinguishing_folders();
         let mut summaries = self
             .projects
             .iter()
@@ -1192,7 +1212,12 @@ impl LocalCodePilot {
                     || name_matches(project, &query)
                     || self.search_hit(project, &query).is_some()
             })
-            .map(|project| (project.clone(), self.project_summary(project)))
+            .map(|project| {
+                (
+                    project.clone(),
+                    self.project_summary_in(project, &overview, Some(&folders)),
+                )
+            })
             .collect::<Vec<_>>();
         // A stable order (T038, CA-4): favorites first, then by name, so a project does not
         // move when it starts, stops or is opened.
@@ -1370,8 +1395,11 @@ impl LocalCodePilot {
             self.projects_empty_state(ui);
             return;
         }
+        self.mark("topo de Projetos");
         let summaries = self.summaries();
+        self.mark("resumos dos projetos");
         let folders = self.distinguishing_folders();
+        self.mark("nomes de pastas");
         let mut filter = ProjectFilter::from_key(&self.workspace_state.project_filter);
         let old_filter = filter;
         let find = components::find_shortcut(ui);
