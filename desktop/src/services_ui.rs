@@ -155,7 +155,7 @@ impl LocalCodePilot {
             || process_history
                 .as_ref()
                 .is_some_and(|history| history.status == "failed"))
-        .then(|| process_error_suggestion(&logs))
+        .then(|| process_error_suggestion(&logs, process.port_override.is_some()))
         .flatten();
         let mut open = true;
         let mut clear_logs = false;
@@ -581,7 +581,9 @@ impl LocalCodePilot {
                                         .as_ref()
                                         .map(|history| history.logs.clone())
                                 })
-                                .and_then(|logs| process_error_suggestion(&logs))
+                                .and_then(|logs| {
+                                    process_error_suggestion(&logs, command.port_override.is_some())
+                                })
                         })
                         .flatten();
                         let server_url = if command.state == ProcessState::Running
