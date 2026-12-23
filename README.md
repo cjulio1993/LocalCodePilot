@@ -102,7 +102,7 @@ Quando uma linguagem não está instalada, **Preparar ambiente** usa o `winget` 
 
 ### Bancos de dados
 
-O LocalCodePilot lê o banco de dados do projeto no `.env` (`DB_CONNECTION`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`; ou `DATABASE_URL`, como em Prisma, Symfony e Rails; ou os nomes de Node `DB_CLIENT`/`DB_DIALECT`/`DB_TYPE`, `DB_NAME`, `DB_USER`, `DB_PASS`) ou no `wp-config.php` e testa a conexão com esses dados de acesso. Uma `DATABASE_URL` com opções que mudam o login (como `sslmode`) não é testada: o projeto inicia, e o cartão diz quais opções o teste não aplica. O cartão só mostra **Banco de dados conectado.** depois que o banco aceita o login do projeto; uma porta aberta ou um container ativo não bastam. Se o banco impede o início, o projeto fica **Parado** ou **Com problema**, com o motivo por escrito.
+O LocalCodePilot lê o banco de dados do projeto no `.env` (`DB_CONNECTION`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`; ou `DATABASE_URL`, como em Prisma, Symfony e Rails; ou os nomes de Node `DB_CLIENT`/`DB_DIALECT`/`DB_TYPE`, `DB_NAME`, `DB_USER`, `DB_PASS`) ou no `wp-config.php` e testa a conexão com esses dados de acesso. Uma `DATABASE_URL` com opções que mudam o login (como `sslmode`) não é testada: o projeto inicia, e o cartão diz que a conexão não foi verificada; Detalhes técnicos lista as opções. O cartão só mostra **Banco de dados conectado.** depois que o banco aceita o login do projeto; uma porta aberta ou um container ativo não bastam. Se o banco impede o início, o projeto fica **Parado** ou **Com problema**, com o motivo por escrito.
 
 | Situação | O que o app faz |
 |---|---|
@@ -242,7 +242,7 @@ When a language is not installed, **Prepare environment** uses Windows' `winget`
 
 ### Databases
 
-LocalCodePilot reads the project's database settings from `.env` (`DB_CONNECTION`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`; or `DATABASE_URL`, as in Prisma, Symfony and Rails; or the Node names `DB_CLIENT`/`DB_DIALECT`/`DB_TYPE`, `DB_NAME`, `DB_USER`, `DB_PASS`) or from `wp-config.php` and tests the connection with those credentials. A `DATABASE_URL` with options that change the login (such as `sslmode`) is not tested: the project starts, and the card says which options the test does not apply. The card shows **Banco de dados conectado.** (database connected) only after the database accepts the project's login; an open port or a running container is not enough. When the database keeps the project from starting, the project shows **Parado** (stopped) or **Com problema** (needs attention), with the reason in words.
+LocalCodePilot reads the project's database settings from `.env` (`DB_CONNECTION`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`; or `DATABASE_URL`, as in Prisma, Symfony and Rails; or the Node names `DB_CLIENT`/`DB_DIALECT`/`DB_TYPE`, `DB_NAME`, `DB_USER`, `DB_PASS`) or from `wp-config.php` and tests the connection with those credentials. A `DATABASE_URL` with options that change the login (such as `sslmode`) is not tested: the project starts, and the card says the connection was not verified; Detalhes técnicos lists the options. The card shows **Banco de dados conectado.** (database connected) only after the database accepts the project's login; an open port or a running container is not enough. When the database keeps the project from starting, the project shows **Parado** (stopped) or **Com problema** (needs attention), with the reason in words.
 
 | Situation | What the app does |
 |---|---|

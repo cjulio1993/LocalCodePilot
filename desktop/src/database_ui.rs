@@ -2967,8 +2967,9 @@ impl DatabaseStatus {
                         .iter()
                         .find(|line| line.starts_with("a URL usa opções"))
                 });
+                // The option names go to "Detalhes técnicos" (the "não testado" line).
                 match options {
-                    Some(line) => format!("Conexão não verificada: {line}."),
+                    Some(_) => "Não foi possível verificar a conexão do banco. A URL usa opções que este teste não aplica.".into(),
                     None => {
                         "Conexão não verificada: faltam dados de acesso que o aplicativo consiga ler."
                             .into()
