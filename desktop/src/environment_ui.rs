@@ -42,13 +42,7 @@ impl LocalCodePilot {
             .container_state
             .engines
             .iter()
-            .map(|diagnosis| {
-                format!(
-                    "{}: {}",
-                    diagnosis.engine,
-                    container_ui::engine_summary(diagnosis).0
-                )
-            })
+            .map(|diagnosis| format!("{}: {}", diagnosis.engine, self.engine_status(diagnosis).0))
             .collect::<Vec<_>>();
         let (problems, unverified, total) = self.database_counts();
         parts.push(match (total, problems, unverified) {
@@ -107,7 +101,7 @@ impl LocalCodePilot {
         let mut check = false;
         for diagnosis in &self.container_state.engines {
             let engine = diagnosis.engine;
-            let (state, color, reason) = container_ui::engine_summary(diagnosis);
+            let (state, color, reason) = self.engine_status(diagnosis);
             let starting = self.engine_starting(engine);
             Frame::new()
                 .fill(theme::SURFACE)

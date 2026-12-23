@@ -2,7 +2,8 @@ use super::*;
 #[path = "engine_start_ui.rs"]
 mod engine_start_ui;
 use engine_start_ui::{
-    EngineStartState, progress_line, start_choices, stopped_sentence, technical_lines,
+    EngineStartState, progress_line, progress_sentence, start_choices, stopped_sentence,
+    technical_lines,
 };
 use localcodepilot_core::compose_safety::{
     BlockedAction, ComposeEnvironment, ComposeName, ComposeSafety, ComposeVolume,
@@ -1164,6 +1165,22 @@ impl LocalCodePilot {
         self.container_state.filter.clear();
     }
 
+    /// The engine's state words, with "Iniciando" while it is turned on and confirmed (O-8).
+    pub(super) fn engine_status(
+        &self,
+        diagnosis: &EngineDiagnosis,
+    ) -> (&'static str, Color32, Option<String>) {
+        if self.engine_starting(diagnosis.engine) {
+            (
+                "Iniciando",
+                theme::MUTED,
+                Some(progress_sentence(diagnosis.engine)),
+            )
+        } else {
+            engine_summary(diagnosis)
+        }
+    }
+
     /// Whether an engine is being turned on, and whether any start is under way.
     pub(super) fn engine_starting(&self, engine: ContainerEngine) -> bool {
         self.container_state.engine_start.starting(engine)
@@ -1330,6 +1347,18 @@ impl LocalCodePilot {
                 self.start_container_refresh(ctx.clone(), scope);
             }
         }
+        // O-8: an engine just turned on is checked again every few seconds until it answers.
+        if self.container_state.engine_start.verifying.is_some() {
+            ctx.request_repaint_after(engine_start_ui::VERIFY_INTERVAL);
+            if self.container_state.pending.is_none()
+                && self.engine_verification_due(std::time::Instant::now())
+            {
+                if let Some(verifying) = &mut self.container_state.engine_start.verifying {
+                    verifying.next_check = None;
+                }
+                self.start_container_refresh(ctx.clone(), ContainerRefresh::Full);
+            }
+        }
         if let Some(receiver) = &self.container_state.pending {
             match receiver.try_recv() {
                 Ok(ContainerSnapshot {
@@ -1375,6 +1404,7 @@ impl LocalCodePilot {
                                 .map(|new| new.name.clone())
                         })
                         .collect::<Vec<_>>();
+                    let engines_checked = engines.is_some();
                     if let Some((engines, host)) = engines {
                         self.container_state.selected_engine =
                             keep_selected_engine(self.container_state.selected_engine, &engines);
@@ -1386,6 +1416,9 @@ impl LocalCodePilot {
                     }
                     self.container_state.runtime_containers = containers;
                     self.container_state.pending = None;
+                    if engines_checked {
+                        self.settle_engine_verification(std::time::Instant::now());
+                    }
                     self.resume_after_engine_start();
                     if !self
                         .container_state
@@ -1542,7 +1575,7 @@ impl LocalCodePilot {
             for diagnosis in &self.container_state.engines {
                 // The same words as Ambiente (T038.04): Rodando, Parado, Não encontrado,
                 // Com problema; the notice below says why.
-                let (status, color, _) = engine_summary(diagnosis);
+                let (status, color, _) = self.engine_status(diagnosis);
                 ui.label(RichText::new(format!("{}:", diagnosis.engine)).strong());
                 ui.label(RichText::new(status).color(color));
                 if engine_message(diagnosis).is_some()
