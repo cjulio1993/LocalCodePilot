@@ -241,8 +241,33 @@ fn web_scheme(target: u16) -> Option<&'static str> {
 /// every frame. On Windows it also tolerates how engines record Compose directories:
 /// drive-letter and name case, `\\?\` prefixes, either separator and WSL `/mnt/<drive>`.
 pub fn path_is_within(path: &Path, root: &Path) -> bool {
-    let root = path_key(root);
-    !root.is_empty() && path_key(path).starts_with(&root)
+    FolderKey::of(path).is_within(&FolderKey::of(root))
+}
+
+/// A folder in the form [`path_is_within`] compares. Building it allocates, so code that
+/// compares many folders with many others builds each key once (T065).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct FolderKey(Vec<String>);
+
+impl FolderKey {
+    pub fn of(path: &Path) -> Self {
+        Self(path_key(path))
+    }
+
+    /// Whether this folder is `root` or one of its subfolders.
+    pub fn is_within(&self, root: &FolderKey) -> bool {
+        !root.0.is_empty() && self.0.starts_with(&root.0)
+    }
+
+    /// Same folder under the rules of [`path_is_within`].
+    pub fn same(&self, other: &FolderKey) -> bool {
+        self.is_within(other) && other.is_within(self)
+    }
+
+    /// How deep the folder is, to pick the innermost of several that contain another.
+    pub fn depth(&self) -> usize {
+        self.0.len()
+    }
 }
 
 /// Same folder under the rules of [`path_is_within`].
@@ -476,6 +501,37 @@ impl ContainerProject {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folder_key_compares_like_the_paths_it_comes_from() {
+        let pairs = [
+            (r"C:\Projetos\Loja", r"C:\Projetos\Loja"),
+            (r"C:\Projetos\Loja\api", r"C:\Projetos\Loja"),
+            (r"C:\Projetos\Loja", r"C:\Projetos\Loja\api"),
+            (r"C:\Projetos\Lojas", r"C:\Projetos\Loja"),
+            (r"c:\projetos\loja", r"C:\Projetos\Loja"),
+            ("/mnt/c/Projetos/Loja", r"C:\Projetos\Loja"),
+            ("/home/dev/loja", "/home/dev"),
+            ("", "/home/dev"),
+            ("/home/dev", ""),
+        ];
+        for (path, root) in pairs {
+            let (path_key, root_key) = (
+                FolderKey::of(Path::new(path)),
+                FolderKey::of(Path::new(root)),
+            );
+            assert_eq!(
+                path_key.is_within(&root_key),
+                path_is_within(Path::new(path), Path::new(root)),
+                "{path} in {root}"
+            );
+            assert_eq!(
+                path_key.same(&root_key),
+                same_folder(Path::new(path), Path::new(root)),
+                "{path} = {root}"
+            );
+        }
+    }
 
     #[test]
     fn browser_urls_require_published_tcp_web_ports() {

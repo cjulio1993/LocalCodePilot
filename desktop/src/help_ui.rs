@@ -546,13 +546,7 @@ impl LocalCodePilot {
         ui.add_space(14.0);
 
         let mut open_page = None;
-        let problems = self
-            .projects
-            .iter()
-            .filter(|project| {
-                self.project_summary(project).state == project_ui::ProjectState::Problem
-            })
-            .count();
+        let problems = self.projects_with_problem();
         if problems > 0 {
             ui.horizontal_wrapped(|ui| {
                 ui.label(

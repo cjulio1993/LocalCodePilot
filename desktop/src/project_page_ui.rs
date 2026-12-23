@@ -116,13 +116,17 @@ impl LocalCodePilot {
         };
         // Processes and containers below show only this project.
         self.focused_project = Some(project.path.clone());
+        self.mark("início da página do projeto");
         let summary = self.project_summary(&project);
+        self.mark("resumo do projeto");
         let folder = self.distinguishing_folders().remove(&project.path);
+        self.mark("nomes de pastas");
         let mut action = None;
         let log_target = self.project_log_target(&project.path);
         let logs_label = log_target
             .as_deref()
             .map(|id| self.logs_label(&project.path, id));
+        self.mark("destino dos logs");
 
         if part != PagePart::Body
             && self.project_page_top(
@@ -137,6 +141,7 @@ impl LocalCodePilot {
         {
             return;
         }
+        self.mark("topo do projeto");
         if part == PagePart::Header {
             if let Some(action) = action {
                 self.apply_project_action(ui.ctx(), action);
@@ -154,6 +159,7 @@ impl LocalCodePilot {
         if has_processes {
             self.processes_page(ui);
         }
+        self.mark("processos do projeto");
         if uses_containers {
             let (checking, executing) = self.container_activity();
             self.container_execution_panel(ui);
@@ -162,6 +168,7 @@ impl LocalCodePilot {
             self.container_groups(ui, checking, executing);
             self.volume_confirmation_dialog(ui.ctx());
         }
+        self.mark("containers do projeto");
         if !has_processes && !uses_containers {
             // The cause in plain words and the way out, not only where it is (T051, CA-6).
             components::button_row(ui, |ui| {
@@ -173,6 +180,7 @@ impl LocalCodePilot {
             });
         }
         self.project_database_section(ui, &project, &summary, &mut action);
+        self.mark("banco do projeto");
 
         page_section(ui, "Logs");
         let has_install_logs = self.dependency_installs.contains_key(&project.path);
@@ -206,6 +214,7 @@ impl LocalCodePilot {
             );
         }
 
+        self.mark("logs do projeto");
         page_section(ui, "Detalhes técnicos");
         let card = ProjectCard {
             project: &project,
@@ -230,6 +239,7 @@ impl LocalCodePilot {
             action = Some(selected);
         }
         ui.add_space(16.0);
+        self.mark("detalhes do projeto");
 
         if let Some(action) = action {
             self.apply_project_action(ui.ctx(), action);
