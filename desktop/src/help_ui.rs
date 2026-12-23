@@ -526,8 +526,12 @@ fn problem_count_text(count: usize) -> String {
 impl LocalCodePilot {
     pub(super) fn help_page(&mut self, ui: &mut egui::Ui) {
         let now = ui.input(|input| input.time);
-        ui.label(RichText::new("Ajuda").strong().size(24.0));
-        ui.label(RichText::new(INTRO).color(theme::MUTED).size(14.0));
+        ui.label(RichText::new("Ajuda").strong().size(theme::TEXT_PAGE));
+        ui.label(
+            RichText::new(INTRO)
+                .color(theme::MUTED)
+                .size(theme::TEXT_BODY),
+        );
         ui.add_space(14.0);
 
         let mut open_page = None;
@@ -559,13 +563,23 @@ impl LocalCodePilot {
         }
 
         let state = &mut self.help;
-        let question = ui.label(RichText::new("Qual é a sua dúvida?").strong().size(15.0));
+        let question = ui.label(
+            RichText::new("Qual é a sua dúvida?")
+                .strong()
+                .size(theme::TEXT_TITLE),
+        );
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut state.query)
-                    .hint_text("Ex.: porta, logs, Docker")
-                    .desired_width(ui.available_width().min(420.0)),
+            // The same bordered field as the search of Projetos: a bare text edit was
+            // almost invisible on the dark background (T052).
+            let width = ui.available_width().min(420.0);
+            components::search_field(
+                ui,
+                "help",
+                &mut state.query,
+                "Ex.: porta, logs, Docker",
+                width,
+                false,
             )
             .labelled_by(question.id);
             if !state.query.is_empty() && ui.button("Limpar").clicked() {

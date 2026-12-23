@@ -271,7 +271,7 @@ pub(super) fn show(
                     decision = Some(Decision::Cancel);
                 }
                 if ui
-                    .add(egui::Button::new("Iniciar").fill(theme::PRIMARY.gamma_multiply(0.72)))
+                    .add(egui::Button::new("Iniciar").fill(theme::PRIMARY_FILL))
                     .clicked()
                 {
                     decision = Some(Decision::Confirm);

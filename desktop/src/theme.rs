@@ -18,8 +18,13 @@ pub const MUTED: Color32 = Color32::from_rgb(160, 167, 180);
 pub const WARNING: Color32 = Color32::from_rgb(255, 205, 75);
 pub const DANGER: Color32 = Color32::from_rgb(235, 87, 87);
 
-// Text sizes by role (T036), from the sizes the screens already used most.
-/// Window and modal titles.
+// Text sizes by role (T036), from the sizes the screens already used most. One scale for
+// every page (T052): page title, then group, then section, so levels never look alike.
+/// The title of a page (Projetos, Ambiente, Ajuda, Configurações).
+pub const TEXT_PAGE: f32 = 24.0;
+/// A group of sections inside a page, such as "Controlado pelo LocalCodePilot".
+pub const TEXT_GROUP: f32 = 19.0;
+/// Window and modal titles, and section titles (`ui.heading` uses this size too).
 pub const TEXT_TITLE: f32 = 16.0;
 /// The title of a page state (loading, empty, error).
 pub const TEXT_HEADING: f32 = 15.0;
@@ -45,6 +50,11 @@ pub fn configure(ctx: &egui::Context) {
     ctx.all_styles_mut(|style| {
         style.spacing.item_spacing = egui::vec2(10.0, 10.0);
         style.spacing.button_padding = egui::vec2(12.0, 8.0);
+        // Section titles: the egui default (18) matched the group titles (T052).
+        style.text_styles.insert(
+            egui::TextStyle::Heading,
+            egui::FontId::proportional(TEXT_TITLE),
+        );
     });
 }
 
