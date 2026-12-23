@@ -214,6 +214,9 @@ pub(super) struct DatabaseFailure {
     pub retry: bool,
     /// Lines for "Detalhes técnicos".
     pub details: Vec<String>,
+    /// A cancelled preparation left something of its own running: Iniciar waits until it is
+    /// stopped (T056, CA-6).
+    pub blocks_start: bool,
 }
 
 impl DatabaseFailure {
@@ -224,8 +227,41 @@ impl DatabaseFailure {
             detail_fix: None,
             retry: false,
             details: vec![],
+            blocks_start: false,
         }
     }
+}
+
+/// The card after "Cancelar o preparo" (T056).
+pub(super) const PREPARATION_CANCELLED: &str = "Preparo cancelado. Você pode iniciar novamente.";
+/// The step shown once the cancellation was asked, until the job stops.
+pub(super) const CANCELLING: &str = "Cancelando o preparo…";
+pub(super) const CANCEL_INCOMPLETE: &str = "Não foi possível concluir o cancelamento. O banco de dados ainda tem itens desta tentativa. Não inicie novamente antes de resolver. Veja os detalhes.";
+
+/// "Cancelar o preparo" (T056): asked on the screen, read by the job between its steps and
+/// during a download.
+#[derive(Clone, Default)]
+pub(super) struct Cancel(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl Cancel {
+    fn requested(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn request(&self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// How a cancelled preparation ended. Nothing is deleted but the partial download: what the
+/// app prepared stays for the next start, stopped, and "Detalhes técnicos" says what.
+#[derive(Default)]
+struct CancelOutcome {
+    kept: Vec<String>,
+    /// What this attempt started and could not stop.
+    left: Vec<String>,
+    /// That server or container, stopped again on close.
+    server_id: Option<String>,
 }
 
 /// What the app needs to prepare or start the database of one project.
@@ -369,6 +405,8 @@ enum JobResult {
     Tested(Option<ConnectionTest>),
     /// "Testar conexão de novo" of a database of this computer (T039.01).
     Retested(DatabaseRequirement, Option<ConnectionTest>),
+    /// "Cancelar o preparo" (T056).
+    Cancelled(CancelOutcome),
 }
 
 /// The card's sentence when a database job stops without a result.
@@ -476,7 +514,26 @@ pub(super) struct DatabaseJob {
     pub step: DatabaseStep,
     /// Shown under "Iniciando" (stop and remote tests run without it).
     pub visible: bool,
+    /// The job reads `cancel` (T056): "Cancelar o preparo" is offered.
+    cancellable: bool,
+    cancel: Cancel,
     receiver: Receiver<JobEvent>,
+}
+
+impl DatabaseJob {
+    /// The step under "Iniciando"; once cancelled, that the cancellation is under way.
+    pub(super) fn shown_step(&self) -> String {
+        if self.cancel.requested() {
+            CANCELLING.to_owned()
+        } else {
+            self.step.text(self.engine)
+        }
+    }
+
+    /// `Some(cancelling)` while "Cancelar o preparo" applies.
+    pub(super) fn cancel_state(&self) -> Option<bool> {
+        (self.visible && self.cancellable).then(|| self.cancel.requested())
+    }
 }
 
 /// The decision before starting a project's processes.
@@ -506,6 +563,8 @@ pub(super) struct DatabaseState {
     pub damaged_starts: HashMap<PathBuf, u32>,
     /// Shown with "Rodando" after "Criar banco novo", until the next start.
     pub notes: HashMap<PathBuf, String>,
+    /// A preparation the person cancelled, until the next start (T056).
+    pub cancelled: HashSet<PathBuf>,
     /// "Testar conexão" results of remote databases.
     pub remote_tests: HashMap<PathBuf, ConnectionTest>,
     /// Servers left running by the last close were looked at.
@@ -638,6 +697,7 @@ impl LocalCodePilot {
                 )
             {
                 return DatabaseGate::Blocked(DatabaseFailure {
+                    blocks_start: false,
                     reason: port_taken,
                     fix: other_port(requirement).filter(|_| can_manage),
                     detail_fix: None,
@@ -654,6 +714,7 @@ impl LocalCodePilot {
                 )
             {
                 return DatabaseGate::Blocked(DatabaseFailure {
+                    blocks_start: false,
                     reason: status_now.rejection().unwrap_or_default(),
                     fix: None,
                     detail_fix: other_port(requirement).filter(|_| can_manage),
@@ -700,6 +761,7 @@ impl LocalCodePilot {
             }
             if managed.is_none() && listener {
                 return DatabaseGate::Blocked(DatabaseFailure {
+                    blocks_start: false,
                     reason: port_taken,
                     fix: other_port(requirement),
                     detail_fix: None,
@@ -739,9 +801,12 @@ impl LocalCodePilot {
                 // First time: the person decides (CA-3).
                 self.database.confirmation = Some(request);
             } else {
-                self.spawn_job(project_path, request.engine_label(), true, move |sender| {
-                    run_start_job(&request, sender)
-                });
+                self.spawn_cancellable_job(
+                    project_path,
+                    request.engine_label(),
+                    true,
+                    move |sender, cancel| run_start_job(&request, sender, cancel),
+                );
             }
             return DatabaseGate::Waiting;
         }
@@ -806,17 +871,23 @@ impl LocalCodePilot {
             let requirement = requirement.clone();
             let password = credentials.password_for_setup();
             let path = self.environment_path.clone();
-            self.spawn_job(project_path, kind_name(kind), true, move |sender| {
-                run_sql_start_job(
-                    &server,
-                    &requirement,
-                    &database,
-                    &user,
-                    &password,
-                    path.as_deref(),
-                    sender,
-                )
-            });
+            self.spawn_cancellable_job(
+                project_path,
+                kind_name(kind),
+                true,
+                move |sender, cancel| {
+                    run_sql_start_job(
+                        &server,
+                        &requirement,
+                        &database,
+                        &user,
+                        &password,
+                        path.as_deref(),
+                        sender,
+                        cancel,
+                    )
+                },
+            );
             return Some(DatabaseGate::Waiting);
         }
         if matches!(
@@ -824,6 +895,7 @@ impl LocalCodePilot {
             Some(ConnectionOutcome::AccessDenied | ConnectionOutcome::DatabaseMissing)
         ) {
             return Some(DatabaseGate::Blocked(DatabaseFailure {
+                blocks_start: false,
                 reason: plain_reason(),
                 fix: None,
                 detail_fix: other_port(requirement),
@@ -839,6 +911,7 @@ impl LocalCodePilot {
             .is_some();
         if listener {
             return Some(DatabaseGate::Blocked(DatabaseFailure {
+                blocks_start: false,
                 reason: format!("A porta {port} {PORT_TAKEN}"),
                 fix: other_port(requirement),
                 detail_fix: None,
@@ -911,6 +984,7 @@ impl LocalCodePilot {
         let path = self.environment_path.clone();
         let Some(engine) = ready_container_engine(path.as_deref()) else {
             return Err(DatabaseFailure {
+                blocks_start: false,
                 reason: no_container_engine(kind),
                 fix: Some(DatabaseFix::OpenContainers),
                 detail_fix: None,
@@ -942,31 +1016,59 @@ impl LocalCodePilot {
         project: &Path,
         engine: &'static str,
         visible: bool,
-        work: impl FnOnce(&Sender<JobEvent>) -> JobResult + Send + 'static,
+        work: impl FnOnce(&Sender<JobEvent>, &Cancel) -> JobResult + Send + 'static,
     ) {
         let (sender, receiver) = std::sync::mpsc::channel();
         if visible {
             self.database.failures.remove(project);
             self.database.notes.remove(project);
+            self.database.cancelled.remove(project);
         }
+        let cancel = Cancel::default();
         self.database.jobs.insert(
             project.to_path_buf(),
             DatabaseJob {
                 engine,
                 step: DatabaseStep::Preparing,
                 visible,
+                cancellable: false,
+                cancel: cancel.clone(),
                 receiver,
             },
         );
         std::thread::spawn(move || {
             // A panic in a library (a TLS backend, a driver) must not leave the card on
             // "Preparando…" forever: it becomes a failure the card can show.
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&sender)))
-                .unwrap_or_else(|panic| {
-                    JobResult::Failed(JobFailure::interrupted(panic_text(panic.as_ref())))
-                });
+            let result =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&sender, &cancel)))
+                    .unwrap_or_else(|panic| {
+                        JobResult::Failed(JobFailure::interrupted(panic_text(panic.as_ref())))
+                    });
             let _ = sender.send(JobEvent::Done(result));
         });
+    }
+
+    /// A preparation started by "Iniciar" that reads "Cancelar o preparo" (T056).
+    fn spawn_cancellable_job(
+        &mut self,
+        project: &Path,
+        engine: &'static str,
+        visible: bool,
+        work: impl FnOnce(&Sender<JobEvent>, &Cancel) -> JobResult + Send + 'static,
+    ) {
+        self.spawn_job(project, engine, visible, work);
+        if let Some(job) = self.database.jobs.get_mut(project) {
+            job.cancellable = true;
+        }
+    }
+
+    /// "Cancelar o preparo": acknowledged at once; the job stops at its next check.
+    pub(super) fn cancel_database_preparation(&mut self, project: &Path) {
+        if let Some(job) = self.database.jobs.get(project)
+            && job.cancel_state() == Some(false)
+        {
+            job.cancel.request();
+        }
     }
 
     /// A start stopped at the database: remembered on the card. A `.env` the app changed for
@@ -1075,7 +1177,18 @@ impl LocalCodePilot {
                 }
                 JobResult::Stopped(result) => {
                     match result {
-                        Ok(()) => self.notify("Banco de dados parado."),
+                        Ok(()) => {
+                            // What a cancelled preparation left running is now stopped (T056).
+                            if self
+                                .database
+                                .failures
+                                .get(&project)
+                                .is_some_and(|failure| failure.blocks_start)
+                            {
+                                self.database.failures.remove(&project);
+                            }
+                            self.notify("Banco de dados parado.");
+                        }
                         Err(error) => self.notify(error),
                     }
                     self.refresh_project_environment(&project);
@@ -1099,8 +1212,41 @@ impl LocalCodePilot {
                     // After "Alterar e testar", the result in words (T040, CA-7).
                     self.credential_test_finished(&project, test.as_ref());
                 }
+                JobResult::Cancelled(outcome) => self.preparation_cancelled(&project, outcome),
             }
         }
+    }
+
+    /// The end of "Cancelar o preparo" (T056): "Parado" when nothing of this attempt is left
+    /// running, "Com problema" with Iniciar blocked otherwise. A `.env` changed for this start
+    /// goes back, as when the person gives up a confirmation.
+    fn preparation_cancelled(&mut self, project: &Path, outcome: CancelOutcome) {
+        if let Some(id) = outcome.server_id
+            && !self.database.session_servers.contains(&id)
+        {
+            self.database.session_servers.push(id);
+        }
+        if !outcome.left.is_empty() {
+            let mut failure = DatabaseFailure::plain(CANCEL_INCOMPLETE);
+            failure.blocks_start = true;
+            failure.details = outcome.left;
+            failure.details.extend(outcome.kept);
+            self.record_database_failure(project, failure);
+        } else if let Some(change) = self.database.port_changes.remove(project)
+            && let Err(why) = restore_env(&change)
+        {
+            let mut failure = DatabaseFailure::plain(ENV_NOT_RESTORED);
+            failure.details = vec![why, format!("Cópia: {}", display_path(&change.backup))];
+            failure.details.extend(outcome.kept);
+            self.record_database_failure(project, failure);
+        } else {
+            self.database
+                .actions
+                .insert(project.to_path_buf(), outcome.kept);
+            self.database.cancelled.insert(project.to_path_buf());
+            self.notify(PREPARATION_CANCELLED);
+        }
+        self.refresh_project_environment(project);
     }
 
     /// Turns a job failure into the card's reason and, where safe, its fix.
@@ -1360,7 +1506,7 @@ impl LocalCodePilot {
     pub(super) fn stop_managed_server(&mut self, project_path: &Path, server: ManagedInfo) {
         if let Some(id) = sql_id(&server.id).map(str::to_owned) {
             let path = self.environment_path.clone();
-            self.spawn_job(project_path, "", false, move |_| {
+            self.spawn_job(project_path, "", false, move |_, _| {
                 let Some(server) = database_root().and_then(|root| {
                     sql_server_container::load_registry(&root)
                         .into_iter()
@@ -1372,7 +1518,7 @@ impl LocalCodePilot {
             });
             return;
         }
-        self.spawn_job(project_path, "", false, move |_| {
+        self.spawn_job(project_path, "", false, move |_, _| {
             let Some(root) = database_root() else {
                 return JobResult::Stopped(Err(
                     "a pasta do LocalCodePilot não foi encontrada".into()
@@ -1437,7 +1583,7 @@ impl LocalCodePilot {
         project_path: &Path,
         requirement: DatabaseRequirement,
     ) {
-        self.spawn_job(project_path, "", false, move |_| {
+        self.spawn_job(project_path, "", false, move |_, _| {
             let test = test_connection(
                 &requirement,
                 &read_credentials(&requirement),
@@ -1453,7 +1599,7 @@ impl LocalCodePilot {
         project_path: &Path,
         requirement: DatabaseRequirement,
     ) {
-        self.spawn_job(project_path, "", false, move |_| {
+        self.spawn_job(project_path, "", false, move |_, _| {
             JobResult::Tested(test_remote_connection(
                 &requirement,
                 &read_credentials(&requirement),
@@ -1579,9 +1725,12 @@ impl LocalCodePilot {
                     }
                 }
             }
-            self.spawn_job(&project, request.engine_label(), true, move |sender| {
-                run_start_job(&request, sender)
-            });
+            self.spawn_cancellable_job(
+                &project,
+                request.engine_label(),
+                true,
+                move |sender, cancel| run_start_job(&request, sender, cancel),
+            );
         } else if retry {
             self.database.confirmation = None;
             self.start_project(&project);
@@ -1620,9 +1769,12 @@ impl LocalCodePilot {
                         }
                     }
                 }
-                self.spawn_job(&project, kind_name(request.kind), true, move |sender| {
-                    run_sql_prepare_job(&request, sender)
-                });
+                self.spawn_cancellable_job(
+                    &project,
+                    kind_name(request.kind),
+                    true,
+                    move |sender, cancel| run_sql_prepare_job(&request, sender, cancel),
+                );
             }
         }
     }
@@ -1727,7 +1879,7 @@ impl LocalCodePilot {
                     return;
                 }
                 let engine = requirement.engine.label();
-                self.spawn_job(&project, engine, true, move |_| {
+                self.spawn_job(&project, engine, true, move |_, _| {
                     run_fix_password_job(&server_id, &requirement, &user)
                 });
             }
@@ -1737,7 +1889,7 @@ impl LocalCodePilot {
                 requirement,
             } => {
                 let engine = requirement.engine.label();
-                self.spawn_job(&project, engine, true, move |sender| {
+                self.spawn_job(&project, engine, true, move |sender, _| {
                     run_new_data_job(&server_id, &requirement, sender)
                 });
             }
@@ -2159,6 +2311,7 @@ fn generated_password_file(
 
 fn password_impediment(file: &Path, why: String) -> DatabaseFailure {
     DatabaseFailure {
+        blocks_start: false,
         reason: database_password::impediment(file),
         fix: None,
         detail_fix: None,
@@ -2453,28 +2606,87 @@ fn registered(root: &Path, id: &str) -> Option<ManagedServer> {
         .find(|server| server.id == id)
 }
 
+/// The end of a cancelled start (T056): the server this attempt started is stopped; nothing
+/// the app prepared is deleted, and "Detalhes técnicos" says what stays.
+fn cancelled_start(
+    root: &Path,
+    started: Option<&mut ManagedServer>,
+    engine: &str,
+    mut kept: Vec<String>,
+) -> JobResult {
+    let mut outcome = CancelOutcome::default();
+    if let Some(server) = started {
+        match database_servers::stop(server, root, &SystemVault) {
+            Ok(()) => outcome.kept.push(format!(
+                "O LocalCodePilot manteve o servidor {engine} preparado e parado para a próxima tentativa ({}).",
+                display_path(&server.data_folder())
+            )),
+            Err(error) => {
+                outcome.left.push(format!(
+                    "O servidor {engine} iniciado nesta tentativa continua rodando na porta {}: {error}",
+                    server.port
+                ));
+                outcome.server_id = Some(server.id.clone());
+            }
+        }
+    }
+    outcome.kept.append(&mut kept);
+    JobResult::Cancelled(outcome)
+}
+
 /// Prepare or start: package, server, the project's database and user, and the project's
-/// own login, which decides.
-fn run_start_job(request: &DatabaseRequest, sender: &Sender<JobEvent>) -> JobResult {
+/// own login, which decides. "Cancelar o preparo" is read during the download and after each
+/// step (T056).
+fn run_start_job(
+    request: &DatabaseRequest,
+    sender: &Sender<JobEvent>,
+    cancel: &Cancel,
+) -> JobResult {
     let Some(root) = database_root() else {
         return JobResult::Failed(JobFailure::text(
             "a pasta de dados do aplicativo não foi encontrada",
         ));
     };
     let package = request.package;
+    let engine = request.engine_label();
     if !package.is_prepared(&root) {
-        let archive = match package.download(&root, |received, total| {
-            // The last bytes are followed by the SHA-256 check of the whole file.
-            let step = if total > 0 && received >= total {
-                DatabaseStep::Verifying
-            } else {
-                DatabaseStep::Downloading { received, total }
-            };
-            let _ = sender.send(JobEvent::Step(step));
-        }) {
+        let archive = match package.download_cancellable(
+            &root,
+            |received, total| {
+                // The last bytes are followed by the SHA-256 check of the whole file.
+                let step = if total > 0 && received >= total {
+                    DatabaseStep::Verifying
+                } else {
+                    DatabaseStep::Downloading { received, total }
+                };
+                let _ = sender.send(JobEvent::Step(step));
+            },
+            || cancel.requested(),
+        ) {
             Ok(archive) => archive,
+            Err(database_packages::PackageError::Cancelled) => {
+                return cancelled_start(
+                    &root,
+                    None,
+                    engine,
+                    vec![format!(
+                        "download do {engine} interrompido; o arquivo parcial foi apagado"
+                    )],
+                );
+            }
             Err(error) => return JobResult::Failed(JobFailure::text(error.to_string())),
         };
+        if cancel.requested() {
+            return cancelled_start(
+                &root,
+                None,
+                engine,
+                vec![format!(
+                    "pacote do {engine} baixado e conferido, guardado para a próxima tentativa ({})",
+                    display_path(&archive)
+                )],
+            );
+        }
         let _ = sender.send(JobEvent::Step(DatabaseStep::Preparing));
         if let Err(error) = package.prepare(&archive, &root) {
             return JobResult::Failed(JobFailure::text(error.to_string()));
@@ -2491,14 +2703,28 @@ fn run_start_job(request: &DatabaseRequest, sender: &Sender<JobEvent>) -> JobRes
                 request.engine_label()
             )));
         }
+        if cancel.requested() {
+            return cancelled_start(
+                &root,
+                None,
+                engine,
+                vec![format!(
+                    "pacote do {engine} preparado, guardado para a próxima tentativa ({})",
+                    display_path(&package.folder(&root))
+                )],
+            );
+        }
     }
     let vault = SystemVault;
-    let server = match database_servers::find_server(&root, &package.engine, request.port) {
+    // A server that was already running is never stopped by a cancellation (T056).
+    let mut started_here = false;
+    let mut server = match database_servers::find_server(&root, &package.engine, request.port) {
         Some(mut server) => {
             match database_servers::recognize(&server) {
                 Recognition::Managed => {}
                 Recognition::NotRunning => {
                     let _ = sender.send(JobEvent::Step(DatabaseStep::StartingServer));
+                    started_here = true;
                     if let Err(error) = database_servers::start(&mut server, &root) {
                         let damaged = matches!(&error, ServerError::StartFailed { log, .. }
                             if database_servers::log_shows_damage(&server.engine, log));
@@ -2522,12 +2748,17 @@ fn run_start_job(request: &DatabaseRequest, sender: &Sender<JobEvent>) -> JobRes
         }
         None => {
             let _ = sender.send(JobEvent::Step(DatabaseStep::Preparing));
+            started_here = true;
             match database_servers::prepare(package, &root, request.port, &vault) {
                 Ok(server) => server,
                 Err(error) => return JobResult::Failed(JobFailure::text(error.to_string())),
             }
         }
     };
+    if cancel.requested() {
+        return cancelled_start(&root, started_here.then_some(&mut server), engine, vec![]);
+    }
+    let _ = sender.send(JobEvent::Step(DatabaseStep::PreparingProject));
     let mut actions = match database_servers::ensure_project_database(
         &server,
         &vault,
@@ -2561,7 +2792,15 @@ fn run_start_job(request: &DatabaseRequest, sender: &Sender<JobEvent>) -> JobRes
             display_path(&request.requirement.source)
         ));
     }
+    if cancel.requested() {
+        return cancelled_start(&root, started_here.then_some(&mut server), engine, actions);
+    }
+    let _ = sender.send(JobEvent::Step(DatabaseStep::TestingLogin));
     let test = project_login(&request.requirement);
+    // Asked during the test: the project does not start.
+    if cancel.requested() {
+        return cancelled_start(&root, started_here.then_some(&mut server), engine, actions);
+    }
     match test.as_ref().map(|test| &test.outcome) {
         Some(ConnectionOutcome::Connected) => JobResult::Ready {
             server_id: server.id,
@@ -2687,7 +2926,46 @@ fn run_new_data_job(
     }
 }
 
+/// The end of a cancelled start on the app's container (T056): stopped when this attempt
+/// started it; never removed, its volume keeps the data.
+fn cancelled_container(
+    server: &SqlServerContainer,
+    path: Option<&std::ffi::OsStr>,
+    started_here: bool,
+    mut kept: Vec<String>,
+) -> JobResult {
+    let name = kind_name(server.kind);
+    let mut outcome = CancelOutcome::default();
+    if started_here {
+        match sql_server_container::stop(server, path) {
+            Ok(()) => outcome.kept.push(format!(
+                "O LocalCodePilot manteve o container {} do {name} parado para a próxima tentativa; os dados ficam no volume {}.",
+                server.container(),
+                server.volume()
+            )),
+            Err(error) => {
+                outcome.left.push(format!(
+                    "O container {} iniciado nesta tentativa continua rodando: {error}",
+                    server.container()
+                ));
+                outcome.server_id = Some(format!("{SQL_PREFIX}{}", server.id));
+            }
+        }
+    }
+    outcome.kept.append(&mut kept);
+    JobResult::Cancelled(outcome)
+}
+
+/// How a container job reads "Cancelar o preparo" (T056).
+struct ContainerCancel<'a> {
+    cancel: &'a Cancel,
+    path: Option<&'a std::ffi::OsStr>,
+    /// The container was started (or created) by this attempt.
+    started_here: bool,
+}
+
 /// The project's database and login on the app's container, then the project's own login.
+#[allow(clippy::too_many_arguments)]
 fn sql_project_ready(
     sender: &Sender<JobEvent>,
     server: &SqlServerContainer,
@@ -2697,8 +2975,15 @@ fn sql_project_ready(
     password: &str,
     // What was done before ("criado ...") and the note for the card.
     (mut actions, note): (Vec<String>, Option<String>),
+    cancel: ContainerCancel,
 ) -> JobResult {
     let server_id = format!("{SQL_PREFIX}{}", server.id);
+    let cancelled = |actions: Vec<String>| {
+        cancelled_container(server, cancel.path, cancel.started_here, actions)
+    };
+    if cancel.cancel.requested() {
+        return cancelled(actions);
+    }
     let _ = sender.send(JobEvent::Step(DatabaseStep::PreparingProject));
     if let Err(error) = sql_server_container::ensure_project_database(
         server,
@@ -2709,8 +2994,22 @@ fn sql_project_ready(
     ) {
         return JobResult::Failed(JobFailure::sql(server.kind, error, Some(server_id)));
     }
+    // After this step, a cancellation also says the database and login are there.
+    let with_project = |mut actions: Vec<String>| {
+        actions.push(format!(
+            "banco {database} e login {user} conferidos no {}",
+            kind_name(server.kind)
+        ));
+        actions
+    };
+    if cancel.cancel.requested() {
+        return cancelled(with_project(actions));
+    }
     let _ = sender.send(JobEvent::Step(DatabaseStep::TestingLogin));
     let test = project_login(requirement);
+    if cancel.cancel.requested() {
+        return cancelled(with_project(actions));
+    }
     match test.as_ref().map(|test| &test.outcome) {
         Some(ConnectionOutcome::Connected) => {
             actions.push(format!(
@@ -2729,6 +3028,7 @@ fn sql_project_ready(
 }
 
 /// "Iniciar" with the app's SQL Server container already created.
+#[allow(clippy::too_many_arguments)]
 fn run_sql_start_job(
     server: &SqlServerContainer,
     requirement: &DatabaseRequirement,
@@ -2737,8 +3037,14 @@ fn run_sql_start_job(
     password: &str,
     path: Option<&std::ffi::OsStr>,
     sender: &Sender<JobEvent>,
+    cancel: &Cancel,
 ) -> JobResult {
     let _ = sender.send(JobEvent::Step(DatabaseStep::StartingServer));
+    // A container that was already running is never stopped by a cancellation (T056).
+    let started_here = !matches!(
+        sql_server_container::state(server, path),
+        Ok(ContainerState::Running)
+    );
     if let Err(error) = sql_server_container::start(server, &SystemVault, path) {
         return JobResult::Failed(JobFailure::sql(
             server.kind,
@@ -2754,18 +3060,30 @@ fn run_sql_start_job(
         user,
         password,
         (vec![], None),
+        ContainerCancel {
+            cancel,
+            path,
+            started_here,
+        },
     )
 }
 
 /// After the terms were accepted: pull, create the container, change the initial password,
 /// then the project's database and login. "Criar SQL Server novo" first stops the old
 /// container (confirmed) and lets go of it; its volume keeps the data.
-fn run_sql_prepare_job(request: &SqlServerRequest, sender: &Sender<JobEvent>) -> JobResult {
+fn run_sql_prepare_job(
+    request: &SqlServerRequest,
+    sender: &Sender<JobEvent>,
+    cancel: &Cancel,
+) -> JobResult {
     let Some(root) = database_root() else {
         return JobResult::Failed(JobFailure::text(
             "a pasta de dados do aplicativo não foi encontrada",
         ));
     };
+    if cancel.requested() {
+        return JobResult::Cancelled(CancelOutcome::default());
+    }
     let path = request.path.as_deref();
     let mut actions = vec![];
     let mut note = None;
@@ -2826,6 +3144,11 @@ fn run_sql_prepare_job(request: &SqlServerRequest, sender: &Sender<JobEvent>) ->
         &request.user,
         &request.password,
         (actions, note),
+        ContainerCancel {
+            cancel,
+            path,
+            started_here: true,
+        },
     )
 }
 
@@ -3092,6 +3415,34 @@ pub(super) fn managed_info(requirement: &DatabaseRequirement) -> Option<ManagedI
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn job(cancellable: bool) -> DatabaseJob {
+        let (_sender, receiver) = std::sync::mpsc::channel();
+        DatabaseJob {
+            engine: "PostgreSQL",
+            step: DatabaseStep::Downloading {
+                received: 0,
+                total: 0,
+            },
+            visible: true,
+            cancellable,
+            cancel: Cancel::default(),
+            receiver,
+        }
+    }
+
+    #[test]
+    fn a_cancellation_is_acknowledged_before_the_job_stops() {
+        // T056, CA-2: the step becomes "Cancelando o preparo…" at once; the button is off.
+        let job = job(true);
+        assert_eq!(job.cancel_state(), Some(false));
+        assert_eq!(job.shown_step(), "Baixando PostgreSQL...");
+        job.cancel.request();
+        assert_eq!(job.cancel_state(), Some(true));
+        assert_eq!(job.shown_step(), CANCELLING);
+        // A job that does not read the request (a password fix) offers no cancellation.
+        assert_eq!(super::tests::job(false).cancel_state(), None);
+    }
 
     /// Renders the SQL Server confirmation without a screen and reads its accessibility tree:
     /// (choice, [(name, disabled)]).

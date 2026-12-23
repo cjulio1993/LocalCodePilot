@@ -224,6 +224,10 @@ const SECTIONS: &[HelpSection] = &[
                 "Iniciar prepara um servidor só deste computador. Na primeira vez, a confirmação mostra o download, o espaço necessário, o banco e o usuário que serão criados; nada é baixado antes de Preparar e iniciar. O pacote é o oficial de cada banco, conferido pelo SHA-256 antes de ser usado. A senha de administração fica no Gerenciador de Credenciais do Windows (no macOS e no Linux, num arquivo que só o seu usuário lê), e o projeto só inicia depois que o banco aceita os dados de acesso dele.",
             ),
             Block::Item(
+                "Cancelar o preparo",
+                "Durante o preparo do banco, use Cancelar o preparo no projeto ou na lista de Projetos. O pedido pode aguardar a etapa atual terminar; enquanto isso, o projeto mostra Cancelando o preparo…. Um download em andamento para, e o arquivo parcial é apagado. O que o LocalCodePilot já preparou (o pacote, o servidor parado e, se já tiverem sido criados, o banco e o usuário do projeto) fica guardado para o próximo Iniciar, e Detalhes técnicos diz o que ficou. Nada que já existia é alterado, e um servidor que já estava rodando continua rodando. Quando o cancelamento termina, o projeto fica Parado, e você pode usar Iniciar novamente. Se o servidor ou o container ligado nesta tentativa não parar, o projeto mostra Com problema, e Iniciar fica bloqueado até ele ser parado: veja Detalhes técnicos e use Parar o banco de dados.",
+            ),
+            Block::Item(
                 "Onde ver os bancos",
                 "encontre o banco na página do projeto ou em Ambiente. Um servidor compartilhado aparece uma vez, com os projetos que o usam. Testar conexão não inicia nem altera um banco remoto.",
             ),

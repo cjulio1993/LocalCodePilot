@@ -23,6 +23,11 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
   - com vários serviços, **Ver logs** do Resumo abre o serviço que serve o site.
 - **Iniciar** num projeto recém-clonado: quando só faltam dependências que o app sabe instalar (Laravel, Node, Python e outros), a ação principal passa a ser **Iniciar**, em vez de **Instalar dependências**. O app mostra o plano e pede confirmação antes de instalar; depois continua o início sozinho, com as confirmações de banco e migrations de sempre. Se a instalação falhar ou for cancelada, nada é iniciado; uma instalação cancelada aparece como **Parado**, com "Instalação cancelada. Nenhum serviço do projeto foi iniciado. Para continuar, selecione Iniciar."
 
+### Adicionado
+
+- **Cancelar o preparo**: durante o preparo do banco de dados (download, preparo do servidor, banco e usuário, teste do login), o Resumo do projeto e a linha dele em Projetos oferecem **Cancelar o preparo**. O pedido aparece na hora, com "Cancelando o preparo…", e vale ao fim da etapa atual; o download para no meio, e o arquivo parcial é apagado. O app para o servidor ou o container que ligou nesta tentativa e não apaga nada do que preparou: o pacote, o servidor parado e um eventual banco e usuário do projeto ficam para o próximo **Iniciar**, como **Detalhes técnicos** informa. Um servidor que já rodava antes continua rodando. Ao final, o projeto fica **Parado**, com "Preparo cancelado. Você pode iniciar novamente."; se o que foi ligado não parar, fica **Com problema**, e **Iniciar** espera até ele ser parado.
+- Durante o preparo de um banco deste computador, as etapas **Preparando o banco e o usuário…** e **Testando a conexão do projeto…** passam a aparecer, como já aparecem nos containers.
+
 ### Corrigido
 
 - Depois de **Parar** (ou Iniciar) um Compose, o card mostra o novo estado em poucos segundos: o app lê primeiro os containers e só depois refaz a leitura completa dos projetos. Antes, o card podia continuar em Rodando por até 30 segundos, conforme a quantidade de projetos.

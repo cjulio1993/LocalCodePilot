@@ -504,7 +504,7 @@ impl LocalCodePilot {
             .jobs
             .get(&project.path)
             .filter(|job| job.visible)
-            .map(|job| job.step.text(job.engine));
+            .map(|job| job.shown_step());
         let starting = summary.state == ProjectState::Starting;
         for database in &environment.databases {
             let matching_container = database
