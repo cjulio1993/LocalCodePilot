@@ -10,9 +10,9 @@ This document keeps the technical detail that used to live in the README: how th
 
 ## Português
 
-Este documento descreve a versão `1.0.0-beta.1`.
+Este documento descreve a versão `1.0.0-rc.1`.
 
-**Windows:** os pacotes da `1.0.0-beta.1` para Windows 10/11 x64 são o instalador (`LocalCodePilotSetup-1.0.0-beta.1-windows-x64.exe`) e o ZIP portátil, que ficam na [página de releases](https://github.com/cjulio1993/LocalCodePilot/releases) quando a versão é publicada. Antes de abrir um arquivo, compare o SHA-256 dele com o `SHA256SUMS.txt` da mesma release; os arquivos ainda não têm assinatura digital. Quem usa a Alpha 8 ou a Alpha 9 pode usar **Atualizar agora**; se a atualização não concluir, instale pelo instalador ou pelo ZIP. Na Alpha 9 instalada pelo instalador, **Atualizar agora** troca só o executável, e a lista de programas do Windows continua mostrando 0.4.0-alpha.9; a partir da Alpha 10, a atualização roda o instalador oficial. Quem usa a Alpha 7 deve instalar pelo instalador ou pelo ZIP.
+**Windows:** os pacotes da `1.0.0-rc.1` para Windows 10/11 x64 são o instalador (`LocalCodePilotSetup-1.0.0-rc.1-windows-x64.exe`) e o ZIP portátil, que ficam na [página de releases](https://github.com/cjulio1993/LocalCodePilot/releases) quando a versão é publicada. Antes de abrir um arquivo, compare o SHA-256 dele com o `SHA256SUMS.txt` da mesma release; os arquivos ainda não têm assinatura digital. Quem usa a Alpha 8 ou a Alpha 9 pode usar **Atualizar agora**; se a atualização não concluir, instale pelo instalador ou pelo ZIP. Na Alpha 9 instalada pelo instalador, **Atualizar agora** troca só o executável, e a lista de programas do Windows continua mostrando 0.4.0-alpha.9; a partir da Alpha 10, a atualização roda o instalador oficial. Quem usa a Alpha 7 deve instalar pelo instalador ou pelo ZIP.
 
 **macOS (experimental):** a Alpha 10 inclui um DMG universal para Intel e Apple Silicon, para testes em Macs reais. O app usa assinatura ad hoc e não é notarizado. Veja [docs/README-MACOS.txt](README-MACOS.txt).
 ### O que é o LocalCodePilot?
@@ -304,7 +304,7 @@ Serviços com uma URL HTTP local são verificados em segundo plano a cada dez se
 
 ### Em desenvolvimento
 
-A versão `1.0.0-beta.1` tem suporte principal no Windows. Em 2026-12-22 e 2026-12-23, no Windows 11, os fluxos de Laravel/PHP, Node, Python, Rust, comandos personalizados, Docker e Podman (inclusive ligar o motor com confirmação), MySQL, MariaDB e PostgreSQL foram executados de ponta a ponta pela interface, assim como a atualização da 1.0.0-alpha.2 com favoritos, comandos e banco preservados. O DMG universal do macOS passa pela validação automatizada no CI e não foi testado num Mac real pela equipe. O Linux é coberto pelos testes automatizados no CI e não tem pacote.
+A versão `1.0.0-rc.1` tem suporte principal no Windows. Em 2026-12-22 e 2026-12-23, no Windows 11, os fluxos de Laravel/PHP, Node, Python, Rust, comandos personalizados, Docker e Podman (inclusive ligar o motor com confirmação), MySQL, MariaDB e PostgreSQL foram executados de ponta a ponta pela interface na 1.0.0-beta.1, assim como a atualização da 1.0.0-alpha.2 com favoritos, comandos e banco preservados. As mudanças da 1.0.0-rc.1 têm testes automatizados e foram conferidas pela interface no Windows 11. O DMG universal do macOS passa pela validação automatizada no CI e não foi testado num Mac real pela equipe. O Linux é coberto pelos testes automatizados no CI e não tem pacote.
 
 - Detecção de frameworks e metadados mais detalhados.
 - Modelo de ambiente composto para agrupar frontend, API, workers e microsserviços relacionados.
@@ -457,9 +457,9 @@ Ao enviar alterações, execute a formatação, os testes e o Clippy apresentado
 
 ## English
 
-This document describes version `1.0.0-beta.1`.
+This document describes version `1.0.0-rc.1`.
 
-**Windows:** the `1.0.0-beta.1` packages for Windows 10/11 x64 are the installer (`LocalCodePilotSetup-1.0.0-beta.1-windows-x64.exe`) and the portable ZIP, which go on the [releases page](https://github.com/cjulio1993/LocalCodePilot/releases) when the version is published. Before opening a file, compare its SHA-256 with the `SHA256SUMS.txt` of the same release; the files are not digitally signed yet. Alpha 8 and Alpha 9 users can use **Update now**; if the update does not complete, install with the installer or the ZIP. On an Alpha 9 installed with the installer, **Update now** replaces only the executable, and the Windows program list keeps showing 0.4.0-alpha.9; starting with Alpha 10, the update runs the official installer. Alpha 7 users should install with the installer or the ZIP.
+**Windows:** the `1.0.0-rc.1` packages for Windows 10/11 x64 are the installer (`LocalCodePilotSetup-1.0.0-rc.1-windows-x64.exe`) and the portable ZIP, which go on the [releases page](https://github.com/cjulio1993/LocalCodePilot/releases) when the version is published. Before opening a file, compare its SHA-256 with the `SHA256SUMS.txt` of the same release; the files are not digitally signed yet. Alpha 8 and Alpha 9 users can use **Update now**; if the update does not complete, install with the installer or the ZIP. On an Alpha 9 installed with the installer, **Update now** replaces only the executable, and the Windows program list keeps showing 0.4.0-alpha.9; starting with Alpha 10, the update runs the official installer. Alpha 7 users should install with the installer or the ZIP.
 
 **Experimental macOS package:** Alpha 10 includes a universal DMG for Intel and Apple Silicon intended for testing on real Macs. The application uses an ad hoc signature and is not notarized. See [docs/README-MACOS.txt](README-MACOS.txt).
 
@@ -699,7 +699,7 @@ Services with a local HTTP URL are checked in the background every ten seconds, 
 
 ### Work in progress
 
-Version `1.0.0-beta.1` has primary support on Windows. On 2026-12-22 and 2026-12-23, on Windows 11, the Laravel/PHP, Node, Python, Rust, custom command, Docker and Podman (including starting the engine after confirmation), MySQL, MariaDB, and PostgreSQL workflows were run end to end through the interface, as was the update from 1.0.0-alpha.2 with favorites, commands, and database preserved. The universal macOS DMG goes through automated validation in CI and was not tested on a real Mac by the team. Linux is covered by automated tests in CI and has no package.
+Version `1.0.0-rc.1` has primary support on Windows. On 2026-12-22 and 2026-12-23, on Windows 11, the Laravel/PHP, Node, Python, Rust, custom command, Docker and Podman (including starting the engine after confirmation), MySQL, MariaDB, and PostgreSQL workflows were run end to end through the interface on 1.0.0-beta.1, as was the update from 1.0.0-alpha.2 with favorites, commands, and database preserved. The 1.0.0-rc.1 changes have automated tests and were checked through the interface on Windows 11. The universal macOS DMG goes through automated validation in CI and was not tested on a real Mac by the team. Linux is covered by automated tests in CI and has no package.
 
 - Framework detection and richer project metadata.
 - A composed-environment model for grouping related frontends, APIs, workers, and microservices.
