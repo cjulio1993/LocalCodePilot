@@ -338,7 +338,8 @@ pub fn resolve_compose_name(
     path: Option<&OsStr>,
 ) -> Result<String, String> {
     let files = project.compose_file_arguments();
-    if files.is_empty() {
+    // With `COMPOSE_FILE` in the folder's .env, Compose picks the files itself (T067).
+    if files.is_empty() && !project.compose_files_from_env {
         return Err("Sem arquivo Compose".into());
     }
     let mut args = vec!["compose"];
@@ -859,6 +860,7 @@ mod tests {
             services: vec![],
             warnings: vec![],
             error: None,
+            ..Default::default()
         };
         assert_eq!(estimate_compose_name(&project), "docker");
         // A BOM does not hide `name:`.
@@ -951,6 +953,7 @@ mod tests {
             services: vec![],
             warnings: vec![],
             error: None,
+            ..Default::default()
         };
         let (a, b) = (project(&folder_a), project(&folder_b));
         let terminal = |folder: &std::path::Path, args: &[&str]| {

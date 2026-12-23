@@ -170,13 +170,21 @@ impl RuntimeContainer {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ContainerService {
     pub name: String,
     pub image: Option<String>,
     pub builds_image: bool,
     pub ports: Vec<String>,
     pub profiles: Vec<String>,
+    /// The folder the image is built from, resolved against the file that declares the
+    /// service (T067).
+    pub build_context: Option<PathBuf>,
+    /// Context, Dockerfile and build arguments: services with the same key build the same
+    /// image, like an API and its queue workers (T067).
+    pub build_key: Option<String>,
+    /// Folders of the machine mounted into the container, resolved like `build_context`.
+    pub binds: Vec<PathBuf>,
 }
 
 impl ContainerService {
@@ -315,7 +323,7 @@ fn fold_case(value: &OsStr) -> String {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ContainerProject {
     pub directory: PathBuf,
     pub dockerfile: Option<PathBuf>,
@@ -326,6 +334,9 @@ pub struct ContainerProject {
     pub services: Vec<ContainerService>,
     pub warnings: Vec<String>,
     pub error: Option<String>,
+    /// The folder's `.env` sets `COMPOSE_FILE`: Compose picks the files itself, and the app
+    /// passes no `--file`, which would override that choice (T067).
+    pub compose_files_from_env: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -415,6 +426,9 @@ impl ContainerProject {
     /// `--file` arguments for the main manifest and its overrides, relative to `directory`.
     /// Every Compose call, including the project-name query, uses the same list.
     pub fn compose_file_arguments(&self) -> Vec<String> {
+        if self.compose_files_from_env {
+            return Vec::new();
+        }
         self.compose_file
             .iter()
             .chain(&self.compose_overrides)
@@ -430,12 +444,49 @@ impl ContainerProject {
             .collect()
     }
 
+    /// Every profile on, so Iniciar starts all the services, as `--profile` on the command
+    /// line would; a plain `up` skipped the services behind a profile (T067). Docker takes
+    /// `*`; Podman's providers get the profiles by name.
+    pub fn profile_arguments(&self, engine: ContainerEngine) -> Vec<String> {
+        let mut profiles: Vec<&str> = self
+            .services
+            .iter()
+            .flat_map(|service| service.profiles.iter().map(String::as_str))
+            .collect();
+        if profiles.is_empty() {
+            return Vec::new();
+        }
+        if engine == ContainerEngine::Docker {
+            return vec!["--profile".into(), "*".into()];
+        }
+        profiles.sort_unstable();
+        profiles.dedup();
+        profiles
+            .into_iter()
+            .flat_map(|profile| ["--profile".to_owned(), profile.to_owned()])
+            .collect()
+    }
+
+    /// The services Compose builds from `folder` or mounts from it: code in that folder runs
+    /// in a container, not on the machine (T067).
+    pub fn runs_folder(&self, folder: &Path) -> bool {
+        let folder = FolderKey::of(folder);
+        self.services.iter().any(|service| {
+            service
+                .build_context
+                .iter()
+                .chain(&service.binds)
+                .any(|source| folder.is_within(&FolderKey::of(source)))
+        })
+    }
+
     pub fn proposed_commands(&self, engine: ContainerEngine) -> Vec<ContainerCommand> {
         if self.error.is_some() {
             return Vec::new();
         }
         if self.compose_file.is_some() {
-            let compose_arguments = self.compose_file_arguments();
+            let mut compose_arguments = self.compose_file_arguments();
+            compose_arguments.extend(self.profile_arguments(engine));
             let validate_args = match engine {
                 ContainerEngine::Docker => vec!["config", "--quiet"],
                 ContainerEngine::Podman => vec!["config"],
@@ -502,6 +553,97 @@ impl ContainerProject {
 mod tests {
     use super::*;
 
+    fn profiled(name: &str, profiles: &[&str]) -> ContainerService {
+        ContainerService {
+            name: name.into(),
+            profiles: profiles.iter().map(|profile| (*profile).into()).collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn every_profile_is_turned_on_for_compose_commands() {
+        let mut project = ContainerProject {
+            directory: "/p".into(),
+            compose_file: Some("/p/compose.yaml".into()),
+            services: vec![profiled("redis", &[]), profiled("api", &["services"])],
+            ..Default::default()
+        };
+        assert_eq!(
+            project.profile_arguments(ContainerEngine::Docker),
+            ["--profile", "*"]
+        );
+        project
+            .services
+            .push(profiled("db", &["local-db", "services"]));
+        assert_eq!(
+            project.profile_arguments(ContainerEngine::Podman),
+            ["--profile", "local-db", "--profile", "services"]
+        );
+        let start = project
+            .proposed_commands(ContainerEngine::Docker)
+            .into_iter()
+            .find(|command| command.action == ContainerAction::Start)
+            .unwrap();
+        assert_eq!(
+            start.args,
+            [
+                "compose",
+                "--file",
+                "compose.yaml",
+                "--profile",
+                "*",
+                "up",
+                "--detach"
+            ]
+        );
+        project.services = vec![profiled("redis", &[])];
+        assert!(
+            project
+                .profile_arguments(ContainerEngine::Docker)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn compose_file_from_dotenv_passes_no_file_argument() {
+        let project = ContainerProject {
+            directory: "/p".into(),
+            compose_file: Some("/p/compose.yaml".into()),
+            compose_files_from_env: true,
+            ..Default::default()
+        };
+        assert!(project.compose_file_arguments().is_empty());
+    }
+
+    #[test]
+    fn a_folder_built_or_mounted_by_a_service_runs_in_its_container() {
+        let root = if cfg!(windows) { r"C:\mono" } else { "/mono" };
+        let root = Path::new(root);
+        let project = ContainerProject {
+            directory: root.into(),
+            compose_file: Some(root.join("compose.yaml")),
+            services: vec![
+                ContainerService {
+                    name: "api".into(),
+                    builds_image: true,
+                    build_context: Some(root.join("services").join("api")),
+                    ..Default::default()
+                },
+                ContainerService {
+                    name: "web".into(),
+                    binds: vec![root.join("web")],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        assert!(project.runs_folder(&root.join("services").join("api")));
+        assert!(project.runs_folder(&root.join("web").join("src")));
+        assert!(!project.runs_folder(&root.join("services").join("auth")));
+        assert!(!project.runs_folder(root));
+    }
+
     #[test]
     fn a_folder_key_compares_like_the_paths_it_comes_from() {
         let pairs = [
@@ -547,6 +689,7 @@ mod tests {
                 "${WEB_PORT}:80/tcp".into(),
             ],
             profiles: vec![],
+            ..Default::default()
         };
         assert_eq!(
             service.browser_urls(),
@@ -629,6 +772,7 @@ mod tests {
                 builds_image: false,
                 ports: vec![format!("18000:{target}")],
                 profiles: vec![],
+                ..Default::default()
             };
             assert_eq!(service.browser_urls(), ["http://localhost:18000"]);
             let container = runtime_container(&format!("0.0.0.0:18000->{target}/tcp"), None);
@@ -690,6 +834,7 @@ mod tests {
             services: vec![],
             warnings: vec![],
             error: None,
+            ..Default::default()
         };
         for engine in [ContainerEngine::Docker, ContainerEngine::Podman] {
             let commands = project.proposed_commands(engine);

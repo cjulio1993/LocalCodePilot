@@ -580,11 +580,7 @@ impl LocalCodePilot {
                 return;
             }
         }
-        if command.action.changes_environment() {
-            self.container_state.confirmation = Some(command);
-        } else {
-            self.start_container_execution(command);
-        }
+        self.confirm_container_command(command);
     }
 }
 

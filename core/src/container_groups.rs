@@ -429,6 +429,7 @@ mod tests {
             builds_image: false,
             ports: vec![],
             profiles: vec![],
+            ..Default::default()
         }
     }
 
@@ -442,6 +443,7 @@ mod tests {
             services: services.iter().map(|name| service(name)).collect(),
             warnings: vec![],
             error: None,
+            ..Default::default()
         }
     }
 

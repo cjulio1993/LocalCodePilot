@@ -144,24 +144,25 @@ O estado, o motivo e a ação de cada cartão vêm da primeira regra verdadeira,
 
 | Ordem | Regra | Quando vale |
 |---|---|---|
-| 1 | Projeto rodando | um processo do app ou um container do projeto está rodando |
-| 2 | Preparação em andamento | uma instalação de dependências ou preparação do ambiente está rodando |
-| 3 | Preparação falhou | a última preparação terminou com erro |
-| 4 | Banco de dados em preparo | o banco do projeto está sendo preparado ou iniciado |
-| 5 | Compilação em andamento | as etapas de compilação antes do programa estão rodando |
-| 6 | Início em andamento | um processo está iniciando |
-| 7 | Banco de dados impediu o início | o último início parou no banco de dados |
-| 8 | Migrations falharam | a última execução das migrations terminou com erro |
-| 9 | Consulta de versões em andamento | o plano de Preparar ambiente está sendo montado |
-| 10 | Verificação do projeto em andamento | a primeira verificação do projeto não terminou |
-| 11 | Processo parou com erro | um processo terminou com erro; a causa só é dita quando foi verificada |
-| 12 | Manifesto ilegível | um manifesto existe, mas não pode ser lido |
-| 13 | Projeto só com containers | há Compose e nenhum comando de processo |
-| 14 | Sem comando de início | nenhuma entrada única foi encontrada |
-| 15 | Pronto para iniciar | comandos encontrados e requisitos atendidos |
-| 16 | Banco de dados parado | o servidor de banco do projeto não está rodando |
-| 17 | Falta preparar o ambiente | falta linguagem, compilador, programa ou dependência |
-| 18 | Requisito incompatível ou pendente | versão incompatível, extensão PHP ausente ou banco que recusa o projeto |
+| 1 | Containers não iniciaram | o último Iniciar de um ambiente Compose do projeto falhou, mesmo depois da nova tentativa; vale mesmo com outros ambientes rodando |
+| 2 | Projeto rodando | um processo do app ou um container do projeto está rodando |
+| 3 | Preparação em andamento | uma instalação de dependências ou preparação do ambiente está rodando |
+| 4 | Preparação falhou | a última preparação terminou com erro |
+| 5 | Banco de dados em preparo | o banco do projeto está sendo preparado ou iniciado |
+| 6 | Compilação em andamento | as etapas de compilação antes do programa estão rodando |
+| 7 | Início em andamento | um processo está iniciando |
+| 8 | Banco de dados impediu o início | o último início parou no banco de dados |
+| 9 | Migrations falharam | a última execução das migrations terminou com erro |
+| 10 | Consulta de versões em andamento | o plano de Preparar ambiente está sendo montado |
+| 11 | Verificação do projeto em andamento | a primeira verificação do projeto não terminou |
+| 12 | Processo parou com erro | um processo terminou com erro; a causa só é dita quando foi verificada |
+| 13 | Manifesto ilegível | um manifesto existe, mas não pode ser lido |
+| 14 | Projeto só com containers | há Compose e nenhum comando de processo |
+| 15 | Sem comando de início | nenhuma entrada única foi encontrada |
+| 16 | Pronto para iniciar | comandos encontrados e requisitos atendidos |
+| 17 | Banco de dados parado | o servidor de banco do projeto não está rodando |
+| 18 | Falta preparar o ambiente | falta linguagem, compilador, programa ou dependência |
+| 19 | Requisito incompatível ou pendente | versão incompatível, extensão PHP ausente ou banco que recusa o projeto |
 
 ### Exportar diagnóstico
 

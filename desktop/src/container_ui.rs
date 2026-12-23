@@ -34,6 +34,9 @@ struct ContainerSession {
     shown: bool,
     /// Told when the command succeeds, such as what a stop left running.
     done_message: Option<String>,
+    /// A failed start is tried once more on its own, as restarting in Docker Desktop did
+    /// for the founder (T067).
+    retried: bool,
 }
 
 /// `projects` and `engines` are `None` after a runtime-only refresh, which keeps the
@@ -701,8 +704,9 @@ impl ContainerState {
 
 /// What "Iniciar" of a project's row can do for its containers (T038.02).
 pub(super) enum CardStart {
-    /// Start the environment, after the usual confirmation.
-    Run(ContainerCommand),
+    /// Start the environments, one after the other: a monorepo can keep its frontend in a
+    /// Compose file of its own (T067).
+    Run(Vec<ContainerCommand>),
     /// Turn the engine on first, then start (T026).
     StartEngine {
         choices: Vec<ContainerEngine>,
@@ -713,6 +717,84 @@ pub(super) enum CardStart {
     Blocked(&'static str),
     /// Not one clear environment: the project's page shows each one with its own Iniciar.
     Elsewhere,
+}
+
+/// `up --detach` returns as soon as the containers are started, so a service that falls
+/// seconds later (its database was still starting) is only seen by reading them again. One
+/// more `up` starts just the fallen ones: the running ones are left as they are (T067).
+struct StartCheck {
+    commands: Vec<ContainerCommand>,
+    due: std::time::Instant,
+    reading: bool,
+    retried: bool,
+}
+
+/// How long after a start the containers are read again.
+const START_CHECK_DELAY: Duration = Duration::from_secs(12);
+
+/// The exit code in a status such as "Exited (1) 6 seconds ago".
+fn exit_code(status: &str) -> Option<i64> {
+    let rest = status.trim().strip_prefix("Exited (")?;
+    rest.split(')').next()?.trim().parse().ok()
+}
+
+/// Puts starts in line behind the running command, once each: a second click on the same
+/// Iniciar does not run it twice. Tells whether anything was added.
+fn queue_starts(
+    queue: &mut std::collections::VecDeque<(ContainerCommand, bool)>,
+    current: Option<&ContainerCommand>,
+    commands: impl IntoIterator<Item = ContainerCommand>,
+) -> bool {
+    let mut added = false;
+    for command in commands {
+        let known = current == Some(&command) || queue.iter().any(|(queued, _)| *queued == command);
+        if !known {
+            queue.push_back((command, false));
+            added = true;
+        }
+    }
+    added
+}
+
+/// A Docker error that trying again does not fix, in plain words (T067).
+fn failure_hint<'a>(mut lines: impl Iterator<Item = &'a str>) -> Option<&'static str> {
+    lines.find_map(|line| {
+        let line = line.to_ascii_lowercase();
+        if line.contains("all predefined address pools have been fully subnetted") {
+            Some(
+                "O Docker ficou sem endereços para criar a rede deste ambiente: há redes demais de outros projetos. Veja os logs em O que roda para entender a falha.",
+            )
+        } else if line.contains("port is already allocated")
+            || line.contains("only one usage of each socket address")
+            || (line.contains("bind") && line.contains("address already in use"))
+        {
+            Some("Uma porta deste ambiente já está em uso por outro programa ou container.")
+        } else {
+            None
+        }
+    })
+}
+
+/// The technical next step of a hint, shown only in the logs: removing networks is the
+/// person's decision, never run by the app.
+fn failure_technical(hint: &str) -> Option<&'static str> {
+    hint.starts_with("O Docker ficou sem endereços").then_some(
+        "As redes que nenhum container usa podem ser removidas com `docker network prune`. Confira antes com `docker network ls`.",
+    )
+}
+
+/// What is told when services fall again after the second start (T067).
+fn fallen_sentence(fallen: &[String]) -> String {
+    let verb = if fallen.len() > 1 { "pararam" } else { "parou" };
+    format!(
+        "{} {verb} com erro depois de iniciar. Veja os logs em O que roda.",
+        join_names(fallen)
+    )
+}
+
+/// Whether an action asks before it runs: a start does not (T067).
+fn needs_confirmation(action: ContainerAction) -> bool {
+    action.changes_environment() && action != ContainerAction::Start
 }
 
 /// Pages that show container state and how often they refresh it.
@@ -887,6 +969,15 @@ pub(super) struct ContainerState {
     selected_engine: ContainerEngine,
     confirmation: Option<ContainerCommand>,
     execution: Option<ContainerSession>,
+    /// The other environments of a project that one Iniciar starts, run one after the
+    /// other, and the starts asked while a command was running (T067). A start tried
+    /// again is marked, so it is not tried a third time.
+    queue: std::collections::VecDeque<(ContainerCommand, bool)>,
+    /// After a start, the containers are read again a few seconds later (T067).
+    start_check: Option<StartCheck>,
+    /// Folders of the environments whose Iniciar failed even after trying again; cleared
+    /// when a command in that folder succeeds (T067).
+    failed_starts: Vec<PathBuf>,
     error: Option<String>,
     /// Text of "Buscar projeto ou serviço" in Containers.
     filter: String,
@@ -916,6 +1007,9 @@ impl Default for ContainerState {
             selected_engine: ContainerEngine::Docker,
             confirmation: None,
             execution: None,
+            queue: std::collections::VecDeque::new(),
+            failed_starts: Vec::new(),
+            start_check: None,
             error: None,
             filter: String::new(),
             engine_start: EngineStartState::default(),
@@ -1171,6 +1265,24 @@ impl LocalCodePilot {
         }
     }
 
+    /// Folders of the environments whose last Iniciar failed (T067).
+    pub(super) fn failed_container_starts(&self) -> &[PathBuf] {
+        &self.container_state.failed_starts
+    }
+
+    fn mark_start_failed(&mut self, folder: &Path) {
+        if !self
+            .container_state
+            .failed_starts
+            .iter()
+            .any(|known| same_folder(known, folder))
+        {
+            self.container_state
+                .failed_starts
+                .push(folder.to_path_buf());
+        }
+    }
+
     /// The containers the last check saw.
     pub(super) fn runtime_containers(&self) -> &[RuntimeContainer] {
         &self.container_state.runtime_containers
@@ -1323,6 +1435,92 @@ impl LocalCodePilot {
     /// After Parar, Iniciar and the like: the state of the containers first, so the card shows
     /// what the engine says in seconds, then the full read. The card only changes with a real
     /// read, never because the command returned (O-3, T055).
+    /// See [`StartCheck`].
+    fn check_started_containers(&mut self, ctx: &egui::Context) {
+        let Some(check) = &mut self.container_state.start_check else {
+            return;
+        };
+        if !check.reading {
+            if std::time::Instant::now() < check.due {
+                ctx.request_repaint_after(Duration::from_secs(1));
+                return;
+            }
+            if self.container_state.pending.is_some() {
+                return;
+            }
+            check.reading = true;
+            self.refresh_after_container_action(ctx.clone());
+            return;
+        }
+        if self.container_state.pending.is_some()
+            || !self.container_state.queue.is_empty()
+            || self
+                .container_state
+                .execution
+                .as_ref()
+                .is_some_and(|session| session.execution.is_some())
+        {
+            return;
+        }
+        let Some(check) = self.container_state.start_check.take() else {
+            return;
+        };
+        let mut fallen = Vec::new();
+        let mut fallen_in = Vec::new();
+        let mut again = Vec::new();
+        for command in &check.commands {
+            let names = self
+                .with_environment(&command.working_directory, |_, environment| {
+                    environment
+                        .services
+                        .iter()
+                        .filter_map(|service| {
+                            service.container.map(|container| (service, container))
+                        })
+                        .filter(|(_, container)| {
+                            container.state.eq_ignore_ascii_case("exited")
+                                && exit_code(&container.status).is_some_and(|code| code != 0)
+                        })
+                        .map(|(service, _)| service.name.clone())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            if !names.is_empty() {
+                // Only the services that fell are started again (with what they depend on).
+                let mut retry = command.clone();
+                retry.args.extend(names.iter().cloned());
+                fallen.extend(names);
+                fallen_in.push(command.working_directory.clone());
+                again.push(retry);
+            }
+        }
+        if fallen.is_empty() {
+            return;
+        }
+        if check.retried {
+            for folder in &fallen_in {
+                self.mark_start_failed(folder);
+            }
+            self.notify(fallen_sentence(&fallen));
+            return;
+        }
+        let mut again = again.into_iter();
+        let Some(first) = again.next() else {
+            return;
+        };
+        self.container_state
+            .queue
+            .extend(again.map(|command| (command, true)));
+        self.start_container_execution(first);
+        if let Some(session) = &mut self.container_state.execution {
+            session.retried = true;
+            session.logs.push_front(format!(
+                "[LocalCodePilot] Tentando iniciar novamente os serviços que pararam: {}.",
+                join_names(&fallen)
+            ));
+        }
+    }
+
     fn refresh_after_container_action(&mut self, ctx: egui::Context) {
         self.container_state.full_after_runtime = true;
         self.start_container_refresh(ctx, ContainerRefresh::RuntimeOnly);
@@ -1396,6 +1594,7 @@ impl LocalCodePilot {
     }
 
     pub(super) fn poll_containers(&mut self, ctx: &egui::Context) {
+        self.check_started_containers(ctx);
         if let Some((interval, scope)) = container_refresh_schedule(self.page) {
             ctx.request_repaint_after(interval);
             if self.container_state.pending.is_none()
@@ -1535,6 +1734,13 @@ impl LocalCodePilot {
         };
         let mut refresh_after_action = false;
         let mut finished = None;
+        let mut retry = None;
+        let mut next = false;
+        let mut cancelled = false;
+        let mut started = None;
+        let mut succeeded_in = None;
+        let mut failed_in = None;
+        let retried_start = session.retried;
         loop {
             let event = session
                 .execution
@@ -1557,8 +1763,51 @@ impl LocalCodePilot {
                 }
                 Some(Ok(ContainerExecutionEvent::Finished(outcome))) => {
                     refresh_after_action = session.command.action.changes_environment();
+                    let failed_start = session.command.action == ContainerAction::Start
+                        && matches!(
+                            outcome,
+                            ContainerExecutionOutcome::Failed(_)
+                                | ContainerExecutionOutcome::TimedOut
+                        );
+                    if session.command.action == ContainerAction::Start
+                        && matches!(outcome, ContainerExecutionOutcome::Succeeded)
+                    {
+                        started = Some(session.command.clone());
+                    }
+                    // A cause that trying again does not fix is told instead (T067).
+                    let hint = if matches!(
+                        outcome,
+                        ContainerExecutionOutcome::Succeeded | ContainerExecutionOutcome::Cancelled
+                    ) {
+                        None
+                    } else {
+                        failure_hint(session.logs.iter().map(String::as_str))
+                    };
+                    if let Some(hint) = hint {
+                        session.logs.push_back(format!("[LocalCodePilot] {hint}"));
+                        if let Some(technical) = failure_technical(hint) {
+                            session
+                                .logs
+                                .push_back(format!("[LocalCodePilot] {technical}"));
+                        }
+                    }
+                    if matches!(outcome, ContainerExecutionOutcome::Succeeded) {
+                        succeeded_in = Some(session.command.working_directory.clone());
+                    }
+                    if failed_start && !session.retried && hint.is_none() {
+                        retry = Some(session.command.clone());
+                    } else {
+                        if failed_start {
+                            failed_in = Some(session.command.working_directory.clone());
+                        }
+                        cancelled = matches!(outcome, ContainerExecutionOutcome::Cancelled);
+                        next = !cancelled;
+                    }
                     finished = Some(match &outcome {
                         ContainerExecutionOutcome::Succeeded => session.done_message.clone(),
+                        _ if hint.is_some() => {
+                            hint.map(|hint| format!("{}: {hint}", session.command.label))
+                        }
                         _ => Some(format!(
                             "{}: não foi concluído. Veja o resultado em O que roda, na página do projeto.",
                             session.command.label
@@ -1581,6 +1830,58 @@ impl LocalCodePilot {
         }
         if session.execution.is_some() {
             ctx.request_repaint_after(Duration::from_millis(100));
+        }
+        if let Some(command) = started.filter(|_| retry.is_none()) {
+            let due = std::time::Instant::now() + START_CHECK_DELAY;
+            match &mut self.container_state.start_check {
+                // The environments of one Iniciar are checked together, after the last.
+                Some(check) if !check.reading => {
+                    if !check.commands.contains(&command) {
+                        check.commands.push(command);
+                    }
+                    check.due = due;
+                    check.retried &= retried_start;
+                }
+                _ => {
+                    self.container_state.start_check = Some(StartCheck {
+                        commands: vec![command],
+                        due,
+                        reading: false,
+                        retried: retried_start,
+                    });
+                }
+            }
+            ctx.request_repaint_after(START_CHECK_DELAY);
+        }
+        if let Some(folder) = succeeded_in {
+            self.container_state
+                .failed_starts
+                .retain(|known| !same_folder(known, &folder));
+        }
+        if let Some(folder) = failed_in {
+            self.mark_start_failed(&folder);
+        }
+        if cancelled {
+            // Cancelar stops what was waiting in line too.
+            self.container_state.queue.clear();
+        }
+        if let Some(command) = retry {
+            // The first failure is not told: Compose often brings up what was missing on the
+            // second try (a dependency that was still starting).
+            finished = None;
+            self.start_container_execution(command);
+            if let Some(session) = &mut self.container_state.execution {
+                session.retried = true;
+                session.logs.push_front(
+                    "[LocalCodePilot] Nem todos os containers ficaram de pé; tentando de novo."
+                        .into(),
+                );
+            }
+        } else if next && let Some((command, retried)) = self.container_state.queue.pop_front() {
+            self.start_container_execution(command);
+            if let Some(session) = &mut self.container_state.execution {
+                session.retried = retried;
+            }
         }
         if refresh_after_action {
             self.refresh_after_container_action(ctx.clone());
@@ -1619,6 +1920,7 @@ impl LocalCodePilot {
                 outcome: None,
                 shown: false,
                 done_message: None,
+                retried: false,
             },
             Err(error) => ContainerSession {
                 command,
@@ -1627,6 +1929,7 @@ impl LocalCodePilot {
                 outcome: Some(ContainerExecutionOutcome::Failed(error)),
                 shown: false,
                 done_message: None,
+                retried: false,
             },
         });
     }
@@ -1903,8 +2206,39 @@ impl LocalCodePilot {
     }
 
     /// Asks to confirm a container command, wherever it was requested.
+    /// A start runs at once: it removes nothing, and the Compose protection is checked again
+    /// when it runs. Anything else that changes the environment asks first (T067).
     pub(super) fn confirm_container_command(&mut self, command: ContainerCommand) {
-        self.container_state.confirmation = Some(command);
+        if needs_confirmation(command.action) {
+            self.container_state.confirmation = Some(command);
+        } else {
+            self.start_container_execution(command);
+        }
+    }
+
+    /// Starts every environment of a project, one after the other (T067). While another
+    /// container command runs, the starts wait for it in line instead of replacing it.
+    pub(super) fn start_container_commands(&mut self, commands: Vec<ContainerCommand>) {
+        let current = self
+            .container_state
+            .execution
+            .as_ref()
+            .filter(|session| session.execution.is_some())
+            .map(|session| session.command.clone());
+        let running = current.is_some();
+        let mut commands = commands.into_iter();
+        if !running {
+            let Some(first) = commands.next() else {
+                return;
+            };
+            self.confirm_container_command(first);
+        }
+        let waiting = queue_starts(&mut self.container_state.queue, current.as_ref(), commands);
+        if running && waiting {
+            self.notify(
+                "Os containers deste projeto vão iniciar quando o comando em andamento terminar.",
+            );
+        }
     }
 
     /// What stopping the environment reaches. The reach was tested with Docker Compose as the
@@ -2022,11 +2356,44 @@ impl LocalCodePilot {
         else {
             return CardStart::Elsewhere;
         };
-        let mut composed = group
+        let mut composed: Vec<_> = group
             .environments
             .iter()
-            .filter(|environment| environment.project.compose_file.is_some());
-        let (Some(environment), None) = (composed.next(), composed.next()) else {
+            .filter(|environment| environment.project.compose_file.is_some())
+            .collect();
+        if composed.len() > 1 {
+            // The project's folder first, then the deeper ones (T067).
+            composed.sort_by_key(|environment| environment.project.directory.components().count());
+            let mut commands = Vec::new();
+            for environment in composed {
+                let project = environment.project;
+                let engine = self.action_engine(environment);
+                let Some(command) = project
+                    .proposed_commands(engine)
+                    .into_iter()
+                    .find(|command| command.action == ContainerAction::Start)
+                else {
+                    continue;
+                };
+                let (ready, compose) = self.engine_readiness(engine);
+                if !(ready && compose) {
+                    return CardStart::Elsewhere;
+                }
+                let safety = self.compose_environment_safety(&project.directory, engine);
+                if let Err(blocked) =
+                    guard_environment_action(ContainerAction::Start, &safety, &project.directory)
+                {
+                    return CardStart::Blocked(blocked.summary);
+                }
+                commands.push(command);
+            }
+            return if commands.is_empty() {
+                CardStart::Elsewhere
+            } else {
+                CardStart::Run(commands)
+            };
+        }
+        let [environment] = composed[..] else {
             return CardStart::Elsewhere;
         };
         let project = environment.project;
@@ -2046,7 +2413,7 @@ impl LocalCodePilot {
         if engine_ok {
             return match blocked {
                 Some(blocked) => CardStart::Blocked(blocked.summary),
-                None => CardStart::Run(command),
+                None => CardStart::Run(vec![command]),
             };
         }
         // With the engine stopped the environment cannot be verified yet; only that block
@@ -2272,11 +2639,8 @@ impl LocalCodePilot {
         }
 
         if let Some(command) = requests.command {
-            if command.action.changes_environment() {
-                self.container_state.confirmation = Some(command);
-            } else {
-                self.start_container_execution(command);
-            }
+            self.container_state.queue.clear();
+            self.confirm_container_command(command);
         }
         if requests.check_again {
             self.refresh_containers(ui.ctx().clone());
@@ -3015,6 +3379,76 @@ impl LocalCodePilot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_start_runs_at_once_and_a_stop_asks_first() {
+        assert!(!needs_confirmation(ContainerAction::Start));
+        assert!(needs_confirmation(ContainerAction::Stop));
+        assert!(!needs_confirmation(ContainerAction::Logs));
+    }
+
+    #[test]
+    fn a_start_asked_while_another_runs_waits_in_line_once() {
+        let start = |folder: &str| ContainerCommand {
+            action: ContainerAction::Start,
+            label: "Iniciar",
+            program: "docker",
+            args: vec!["compose".into(), "up".into(), "--detach".into()],
+            working_directory: std::env::temp_dir().join(folder),
+        };
+        let mut queue = std::collections::VecDeque::new();
+        let running = start("raiz");
+        // Another project: both of its environments wait, in order.
+        assert!(queue_starts(
+            &mut queue,
+            Some(&running),
+            [start("outro"), start("outro-front")]
+        ));
+        // A second click: the running start and the queued ones are not added again.
+        assert!(!queue_starts(
+            &mut queue,
+            Some(&running),
+            [running.clone(), start("outro")]
+        ));
+        let folders: Vec<_> = queue
+            .iter()
+            .map(|(command, retried)| (command.working_directory.clone(), *retried))
+            .collect();
+        assert_eq!(
+            folders,
+            vec![
+                (std::env::temp_dir().join("outro"), false),
+                (std::env::temp_dir().join("outro-front"), false)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_docker_error_that_a_retry_does_not_fix_is_told_in_plain_words() {
+        let pools = [
+            " Network web_default Creating ",
+            "failed to create network web_default: Error response from daemon: all predefined address pools have been fully subnetted",
+        ];
+        let hint = failure_hint(pools.into_iter()).unwrap();
+        assert!(hint.contains("sem endereços") && !hint.contains("prune"));
+        assert!(failure_technical(hint).is_some_and(|line| line.contains("docker network prune")));
+        let port =
+            ["Error response from daemon: Bind for 0.0.0.0:8080 failed: port is already allocated"];
+        assert!(failure_hint(port.into_iter()).is_some_and(|hint| hint.contains("porta")));
+        assert_eq!(failure_hint(["exec format error"].into_iter()), None);
+    }
+
+    #[test]
+    fn only_a_service_that_exited_with_an_error_counts_as_fallen() {
+        assert_eq!(exit_code("Exited (1) 6 seconds ago"), Some(1));
+        assert_eq!(exit_code("Exited (0) 2 minutes ago"), Some(0));
+        assert_eq!(exit_code("Up 3 seconds"), None);
+        assert_eq!(
+            fallen_sentence(&["worker".into()]),
+            "worker parou com erro depois de iniciar. Veja os logs em O que roda."
+        );
+        assert!(fallen_sentence(&["a".into(), "b".into()]).contains("pararam com erro"));
+    }
 
     #[test]
     fn confirmation_shows_the_folder_and_engine_of_the_command_that_will_run() {

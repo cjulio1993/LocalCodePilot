@@ -730,6 +730,21 @@ pub fn detect_technologies(path: &Path) -> Vec<TechnologyKind> {
     if !found.contains(&TechnologyKind::Containers) && site_uses_compose(&found, path, path) {
         push_unique(&mut found, TechnologyKind::Containers);
     }
+    // Modules that build their images with a Compose file each, in subfolders of a project
+    // without Git (T067). A Compose file with only a database keeps the site on the machine.
+    if !found.contains(&TechnologyKind::Containers)
+        && containers::detect_container_projects(path)
+            .iter()
+            .any(|environment| {
+                environment.compose_file.is_some()
+                    && environment
+                        .services
+                        .iter()
+                        .any(|service| service.builds_image)
+            })
+    {
+        push_unique(&mut found, TechnologyKind::Containers);
+    }
     found.sort_by_key(|technology| technology_priority(*technology));
     found
 }
@@ -747,6 +762,47 @@ fn site_uses_compose(technologies: &[TechnologyKind], project_root: &Path, site:
     } else {
         containers::php_site_uses_compose(project_root, site)
     }
+}
+
+/// Whether a package script (`npm run dev` and the like) runs `docker compose`,
+/// `docker-compose`, `podman compose` or `podman-compose`.
+fn script_runs_compose(process: &ProjectProcess) -> bool {
+    let program = Path::new(&process.program)
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    if !["npm", "pnpm", "yarn", "bun"].contains(&program.as_str()) {
+        return false;
+    }
+    let Some(script) = process
+        .args
+        .iter()
+        .map(String::as_str)
+        .find(|arg| !arg.starts_with('-') && *arg != "run")
+    else {
+        return false;
+    };
+    let Ok(contents) = fs::read_to_string(process.working_directory.join("package.json")) else {
+        return false;
+    };
+    let Ok(manifest) = serde_json::from_str::<serde_json::Value>(&contents) else {
+        return false;
+    };
+    manifest
+        .get("scripts")
+        .and_then(|scripts| scripts.get(script))
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|body| {
+            let body = body.to_ascii_lowercase();
+            [
+                "docker compose",
+                "docker-compose",
+                "podman compose",
+                "podman-compose",
+            ]
+            .iter()
+            .any(|compose| body.contains(compose))
+        })
 }
 
 pub fn detect_processes(project: &Project) -> Vec<ProjectProcess> {
@@ -781,9 +837,25 @@ pub fn detect_processes(project: &Project) -> Vec<ProjectProcess> {
         }
     }
     remove_redundant_laravel_frontend(&mut processes);
+    let container_projects = containers::detect_container_projects(&project.path);
+    // In a monorepo, a service folder that a Compose file builds or mounts runs in its
+    // container: offering `php artisan serve` for each one asked for PHP on a machine that
+    // runs everything in Docker (T067). The project's own folder keeps its command.
+    processes.retain(|process| {
+        // A package script that only calls Compose is the Containers start itself: running it
+        // through npm first asked to install the Node dependencies (T067).
+        if !container_projects.is_empty() && script_runs_compose(process) {
+            return false;
+        }
+        process.working_directory == project.path
+            || !container_projects.iter().any(|environment| {
+                environment.compose_file.is_some()
+                    && environment.runs_folder(&process.working_directory)
+            })
+    });
     // A project with containers starts through them (a PHP site served by Compose, for
     // example), so it gets no local fallback.
-    if processes.is_empty() && containers::detect_container_projects(&project.path).is_empty() {
+    if processes.is_empty() && container_projects.is_empty() {
         // Languages that run one file or one standard command (T028.01), then the plain way.
         entry_languages::detect_entry_process(project, &mut processes);
         if processes.is_empty() {
@@ -2392,6 +2464,75 @@ impl RuntimeDetector for ManifestRuntimeDetector {
 
 #[cfg(test)]
 mod tests {
+    fn monorepo_fixture(name: &str) -> std::path::PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "lcp-t067-{name}-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[test]
+    fn service_folders_built_by_the_root_compose_run_in_their_containers() {
+        let root = monorepo_fixture("microsservicos");
+        fs::create_dir(root.join(".git")).unwrap();
+        for service in ["pedidos", "estoque"] {
+            let folder = root.join("services").join(service);
+            fs::create_dir_all(folder.join("public")).unwrap();
+            fs::write(folder.join("artisan"), "#!/usr/bin/env php").unwrap();
+            fs::write(
+                folder.join("composer.json"),
+                r#"{"require":{"laravel/framework":"^11"}}"#,
+            )
+            .unwrap();
+        }
+        let laravel_servers = |project: &Project| {
+            detect_processes(project)
+                .iter()
+                .filter(|process| process.name == "Servidor Laravel")
+                .count()
+        };
+        let project = Project::new(root.clone(), vec![]);
+        // Without Compose, each service runs on the machine, as before.
+        assert_eq!(laravel_servers(&project), 2);
+        fs::write(
+            root.join("docker-compose.yml"),
+            "services:\n  pedidos:\n    build:\n      context: .\n      args: [SERVICE=pedidos]\n    profiles: [services]\n",
+        )
+        .unwrap();
+        assert_eq!(laravel_servers(&project), 0);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_package_script_that_runs_compose_is_the_containers_start() {
+        let root = monorepo_fixture("script-compose");
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"hub","scripts":{"dev":"docker compose up"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("compose.yaml"),
+            "services:\n  app:\n    image: busybox\n",
+        )
+        .unwrap();
+        let project = Project::new(root.clone(), vec![RuntimeKind::Node]);
+        assert!(
+            !detect_processes(&project)
+                .iter()
+                .any(|process| process.args.iter().any(|arg| arg == "dev")),
+            "{:?}",
+            detect_processes(&project)
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn keeps_independent_runtimes_in_flutter_monorepos() {
         let root = std::env::temp_dir().join(format!(
