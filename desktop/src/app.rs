@@ -577,6 +577,8 @@ pub struct LocalCodePilot {
     search: String,
     notification: Option<Notification>,
     scan_roots: Vec<PathBuf>,
+    /// Configured folders that were not reachable at the last search (T058).
+    unavailable_roots: Vec<PathBuf>,
     /// Folders where "Procurar também nas subpastas" was chosen (T057).
     deep_scan_roots: Vec<PathBuf>,
     /// Folders added by the person where the last search stopped, though their subfolders
@@ -621,11 +623,14 @@ impl LocalCodePilot {
         let (loaded_roots, roots_recovery) = config::load_scan_roots();
         let (saved_roots, scan_root_migration) =
             migrate_scan_roots(loaded_roots, default_source.roots());
-        let configured_roots = saved_roots.unwrap_or_else(|| default_source.roots().to_vec());
+        // The folders as configured, those away now included (T058): the search goes only into
+        // the reachable ones, and a save never drops the others. A first run keeps only the
+        // common folders that exist.
+        let scan_roots = saved_roots.unwrap_or_else(|| default_source.roots().to_vec());
         let deep_scan_roots = config::load_deep_scan_roots();
         let source =
-            FilesystemProjectSource::new(configured_roots).with_deep_roots(&deep_scan_roots);
-        let scan_roots = source.roots().to_vec();
+            FilesystemProjectSource::new(scan_roots.clone()).with_deep_roots(&deep_scan_roots);
+        let unavailable_roots = source.unavailable().to_vec();
         let cached_projects = config::load_project_cache();
         let environment_path = refreshed_environment_path().ok();
         // A clean install has no saved state yet: the news of an update never show there.
@@ -740,6 +745,7 @@ impl LocalCodePilot {
                 None => Notification::new("Procurando projetos na máquina..."),
             }),
             scan_roots,
+            unavailable_roots,
             deep_scan_roots,
             stopped_roots: Vec::new(),
             scan_root_migration,
@@ -919,8 +925,12 @@ impl LocalCodePilot {
 
     /// The search over the person's folders, with the choices of "Procurar também nas
     /// subpastas" (T057).
-    fn project_source(&self) -> FilesystemProjectSource {
-        FilesystemProjectSource::new(self.scan_roots.clone()).with_deep_roots(&self.deep_scan_roots)
+    /// Also notes which configured folders are away now (T058).
+    fn project_source(&mut self) -> FilesystemProjectSource {
+        let source = FilesystemProjectSource::new(self.scan_roots.clone())
+            .with_deep_roots(&self.deep_scan_roots);
+        self.unavailable_roots = source.unavailable().to_vec();
+        source
     }
 
     /// "Procurar também nas subpastas": remembered for this folder, then a new search.
@@ -1141,7 +1151,7 @@ impl LocalCodePilot {
                 egui::Id::unique("scan-root-migration"),
                 "Removemos uma pasta de programas da busca de projetos.",
             )
-            .action("Ver pastas examinadas", true)
+            .action("Ver pastas de busca", true)
             .dismiss("Fechar")
             .show_response(
                 ui,
@@ -1200,6 +1210,7 @@ impl LocalCodePilot {
                     );
                     ui.add_space(4.0);
                     for root in &self.scan_roots {
+                        let unavailable = self.unavailable_roots.contains(root);
                         ui.horizontal(|ui| {
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 if ui
@@ -1211,21 +1222,51 @@ impl LocalCodePilot {
                                 {
                                     root_to_remove = Some(root.clone());
                                 }
+                                // T058: in words, not only by color; before the path, so a long
+                                // path never cuts it.
+                                if unavailable {
+                                    ui.label(
+                                        RichText::new(ROOT_UNAVAILABLE)
+                                            .color(theme::WARNING)
+                                            .size(12.0),
+                                    );
+                                }
                                 // A long path is cut to the space left, never widening the page.
                                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                    let path = display_path(root);
+                                    let spoken = if unavailable {
+                                        format!("{path} — {ROOT_UNAVAILABLE}")
+                                    } else {
+                                        path.clone()
+                                    };
                                     ui.add(
                                         egui::Label::new(
-                                            RichText::new(display_path(root))
+                                            RichText::new(&path)
                                                 .color(theme::MUTED)
                                                 .monospace()
                                                 .size(12.0),
                                         )
                                         .truncate(),
                                     )
-                                    .on_hover_text(display_path(root));
+                                    .on_hover_text(&path)
+                                    .widget_info(|| {
+                                        egui::WidgetInfo::labeled(egui::Role::Label, true, &spoken)
+                                    });
                                 });
                             });
                         });
+                    }
+                    if self
+                        .scan_roots
+                        .iter()
+                        .any(|root| self.unavailable_roots.contains(root))
+                    {
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(ROOT_UNAVAILABLE_HINT)
+                                .color(theme::WARNING)
+                                .size(12.0),
+                        );
                     }
                     ui.add_space(6.0);
                     ui.horizontal_wrapped(|ui| {
@@ -1698,11 +1739,17 @@ pub(crate) fn stopped_root_sentence(root: &Path) -> String {
     )
 }
 
+/// A configured folder that cannot be reached now, and what to do (T058).
+pub(super) const ROOT_UNAVAILABLE: &str = "Indisponível";
+pub(super) const ROOT_UNAVAILABLE_HINT: &str =
+    "Esta pasta não está acessível agora. Reconecte o dispositivo ou a rede e selecione Atualizar.";
+
+/// "pastas de busca": with a folder away, not every one in the count was examined (T058).
 fn scan_roots_text(count: usize) -> String {
     if count == 1 {
-        "Ver 1 pasta examinada".into()
+        "Ver 1 pasta de busca".into()
     } else {
-        format!("Ver {count} pastas examinadas")
+        format!("Ver {count} pastas de busca")
     }
 }
 
