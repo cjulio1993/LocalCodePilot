@@ -358,9 +358,10 @@ impl LocalCodePilot {
         if collapsed {
             if let Some(count) = projects {
                 ui.painter().text(
-                    // Inside the button: at the corner the number crossed its rounded border (T052).
-                    response.rect.right_top() + egui::vec2(-7.0, 5.0),
-                    egui::Align2::RIGHT_TOP,
+                    // Bottom right, inside the button: at the top corner the number touched the border
+                    // of the selected item (T052).
+                    response.rect.right_bottom() + egui::vec2(-6.0, -4.0),
+                    egui::Align2::RIGHT_BOTTOM,
                     count.to_string(),
                     egui::FontId::proportional(10.0),
                     theme::MUTED,
