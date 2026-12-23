@@ -68,6 +68,46 @@ struct VolumeConfirmation {
     volumes: Vec<ComposeVolume>,
 }
 
+/// The containers to show after a read. An engine that answered gives its list; one that is
+/// up but whose read failed keeps its last confirmed containers, so a card never turns
+/// "Parado" without the engine saying so (T055, CA-6). An engine that is not up has none.
+/// Also returns the engines whose read failed.
+fn confirmed_containers(
+    previous: &[RuntimeContainer],
+    runtime: &[EngineRuntime],
+    engines_up: &[ContainerEngine],
+) -> (Vec<RuntimeContainer>, Vec<ContainerEngine>) {
+    let mut containers = Vec::new();
+    let mut unread = Vec::new();
+    for current in runtime {
+        match &current.containers {
+            Some(list) => containers.extend(list.iter().cloned()),
+            None if engines_up.contains(&current.engine) => {
+                unread.push(current.engine);
+                containers.extend(
+                    previous
+                        .iter()
+                        .filter(|container| container.engine == current.engine)
+                        .cloned(),
+                );
+            }
+            None => {}
+        }
+    }
+    (containers, unread)
+}
+
+fn unread_containers_message(engines: &[ContainerEngine]) -> String {
+    let names = engines
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(" e do ");
+    format!(
+        "Não foi possível ler os containers do {names}. O estado mostrado é o da última leitura."
+    )
+}
+
 /// Queries both engines in parallel. Engines whose CLI is missing are skipped and reported
 /// as failed queries, which keeps the Compose protection closed for them. Volumes are only
 /// listed when `with_volumes` is set.
@@ -855,6 +895,8 @@ pub(super) struct ContainerState {
     /// After a container action, the quick read of the containers comes first and the full
     /// one (projects, engines, Compose names) right after it (O-3, T055).
     full_after_runtime: bool,
+    /// Engines whose last read failed while they were up; told once when it starts (T055).
+    unread_engines: Vec<ContainerEngine>,
 }
 
 impl Default for ContainerState {
@@ -878,6 +920,7 @@ impl Default for ContainerState {
             filter: String::new(),
             engine_start: EngineStartState::default(),
             full_after_runtime: false,
+            unread_engines: vec![],
         }
     }
 }
@@ -1381,10 +1424,21 @@ impl LocalCodePilot {
                     compose_names,
                     refreshed_path,
                 }) => {
-                    let containers = runtime
+                    // A failed read of a running engine is not "nothing runs": its last
+                    // confirmed containers stay, and the failure is told (T055, CA-6).
+                    let engines_up = engines
+                        .as_ref()
+                        .map(|(engines, _)| engines.as_slice())
+                        .unwrap_or(&self.container_state.engines)
                         .iter()
-                        .flat_map(|engine| engine.containers.iter().flatten().cloned())
+                        .filter(|diagnosis| diagnosis.state == EngineState::Ready)
+                        .map(|diagnosis| diagnosis.engine)
                         .collect::<Vec<_>>();
+                    let (containers, unread) = confirmed_containers(
+                        &self.container_state.runtime_containers,
+                        &runtime,
+                        &engines_up,
+                    );
                     if !volumes_refreshed {
                         for current in &mut runtime {
                             current.volumes = self
@@ -1428,6 +1482,10 @@ impl LocalCodePilot {
                     }
                     self.container_state.runtime_containers = containers;
                     self.container_state.pending = None;
+                    if !unread.is_empty() && unread != self.container_state.unread_engines {
+                        self.notify(unread_containers_message(&unread));
+                    }
+                    self.container_state.unread_engines = unread;
                     // The quick read after an action is in: the full one follows. A full read
                     // that arrived meanwhile already covers it.
                     if std::mem::take(&mut self.container_state.full_after_runtime)
@@ -3048,6 +3106,82 @@ mod tests {
             &[engine(EngineState::Ready), engine(EngineState::Unavailable)]
         ));
         assert!(!rereads_registry_path(ContainerRefresh::Full, &[]));
+    }
+
+    #[test]
+    fn a_failed_read_never_turns_a_running_container_into_stopped() {
+        // T055, CA-6.
+        let running = |engine: ContainerEngine, name: &str| RuntimeContainer {
+            engine,
+            id: name.into(),
+            name: name.into(),
+            image: "nginx".into(),
+            state: "running".into(),
+            status: String::new(),
+            ports: String::new(),
+            service: None,
+            project_directory: None,
+            running_for: None,
+            compose_project: None,
+        };
+        let previous = vec![
+            running(ContainerEngine::Docker, "web-1"),
+            running(ContainerEngine::Podman, "db-1"),
+        ];
+        let read = |docker: Option<Vec<RuntimeContainer>>,
+                    podman: Option<Vec<RuntimeContainer>>| {
+            vec![
+                EngineRuntime {
+                    engine: ContainerEngine::Docker,
+                    containers: docker,
+                    volumes: None,
+                },
+                EngineRuntime {
+                    engine: ContainerEngine::Podman,
+                    containers: podman,
+                    volumes: None,
+                },
+            ]
+        };
+        let both_up = [ContainerEngine::Docker, ContainerEngine::Podman];
+
+        // Docker's read failed while it is up: web-1 stays as last confirmed, and it is told.
+        let (shown, unread) = confirmed_containers(&previous, &read(None, Some(vec![])), &both_up);
+        assert_eq!(
+            shown.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
+            ["web-1"]
+        );
+        assert_eq!(unread, [ContainerEngine::Docker]);
+        assert_eq!(
+            unread_containers_message(&unread),
+            "Não foi possível ler os containers do Docker. O estado mostrado é o da última leitura."
+        );
+
+        // An engine that answered with nothing running: its containers are gone (Parado).
+        let (shown, unread) =
+            confirmed_containers(&previous, &read(Some(vec![]), Some(vec![])), &both_up);
+        assert!(shown.is_empty());
+        assert!(unread.is_empty());
+
+        // Still running after a stop that did not finish: it stays running.
+        let (shown, _) = confirmed_containers(
+            &previous,
+            &read(
+                Some(vec![running(ContainerEngine::Docker, "web-1")]),
+                Some(vec![]),
+            ),
+            &both_up,
+        );
+        assert_eq!(shown[0].state, "running");
+
+        // An engine that is not up (turned off): nothing of it is kept.
+        let (shown, unread) = confirmed_containers(
+            &previous,
+            &read(Some(vec![]), None),
+            &[ContainerEngine::Docker],
+        );
+        assert!(shown.is_empty());
+        assert!(unread.is_empty());
     }
 
     #[test]
