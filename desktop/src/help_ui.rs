@@ -102,7 +102,7 @@ const SECTIONS: &[HelpSection] = &[
             ),
             Block::Item(
                 "Parado",
-                "nada está em execução para esse projeto. Se faltarem dependências, use Instalar dependências; quando estiver pronto, o motivo diz \"Pronto para iniciar.\" e a ação é Iniciar.",
+                "nada está em execução para esse projeto. Se faltarem dependências que o LocalCodePilot sabe preparar, use Iniciar: confira o que será instalado e confirme. O projeto inicia depois do preparo. Se faltar a linguagem, use Preparar ambiente. Quando estiver pronto, o motivo diz \"Pronto para iniciar.\" e a ação é Iniciar.",
             ),
             Block::Item(
                 "Iniciando",

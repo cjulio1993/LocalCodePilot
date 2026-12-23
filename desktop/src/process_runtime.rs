@@ -430,6 +430,20 @@ impl LocalCodePilot {
                     })
             })
             .unwrap_or_default();
+        // A fresh clone: "Iniciar" first shows the plan for the dependencies; the start goes on
+        // after they install (T054, CA-2 and CA-3).
+        if !environment.is_ready() && project_ui::starts_by_installing_dependencies(&environment) {
+            self.request_environment_plan(project_path, self.repaint.clone());
+            if self
+                .environment_plan_request
+                .as_ref()
+                .is_some_and(|(path, _)| path == project_path)
+            {
+                self.start_after_preparation
+                    .insert(project_path.to_path_buf());
+            }
+            return;
+        }
         if !environment.is_ready() {
             self.notify(
                 environment

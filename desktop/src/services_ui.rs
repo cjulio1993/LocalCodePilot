@@ -345,6 +345,12 @@ impl LocalCodePilot {
                             ("Cancelando", Color32::from_rgb(255, 205, 75))
                         }
                         DependencyInstallStatus::Succeeded => ("Concluído", theme::SUCCESS),
+                        // Cancelled by the person: not a failure to solve (T054, CA-5).
+                        DependencyInstallStatus::Failed { error, .. }
+                            if error == super::preparation_support::PLAN_CANCELLED =>
+                        {
+                            ("Cancelada", theme::MUTED)
+                        }
                         DependencyInstallStatus::Failed { .. } => {
                             ("Falhou", Color32::from_rgb(235, 87, 87))
                         }
@@ -394,7 +400,9 @@ impl LocalCodePilot {
                             });
                     });
 
-                if let DependencyInstallStatus::Failed { error, suggestion } = &status {
+                if let DependencyInstallStatus::Failed { error, suggestion } = &status
+                    && error != super::preparation_support::PLAN_CANCELLED
+                {
                     ui.add_space(10.0);
                     Frame::new()
                         .fill(Color32::from_rgb(255, 205, 75).gamma_multiply(0.08))

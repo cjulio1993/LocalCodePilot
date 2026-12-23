@@ -558,6 +558,9 @@ pub struct LocalCodePilot {
     project_environments: HashMap<PathBuf, ProjectEnvironment>,
     focused_project: Option<PathBuf>,
     dependency_installs: HashMap<PathBuf, DependencyInstallSession>,
+    /// "Iniciar" asked for the project's dependencies first: the start goes on once they are
+    /// installed, and only then (T054, CA-3).
+    start_after_preparation: HashSet<PathBuf>,
     dependency_terminal: Option<PathBuf>,
     environment_plan_request: Option<(PathBuf, Receiver<Result<InstallationPlan, String>>)>,
     environment_plan_confirmation: Option<InstallationPlan>,
@@ -711,6 +714,7 @@ impl LocalCodePilot {
             project_environments: HashMap::new(),
             focused_project,
             dependency_installs: HashMap::new(),
+            start_after_preparation: HashSet::new(),
             dependency_terminal: None,
             environment_plan_request: None,
             environment_plan_confirmation: None,
