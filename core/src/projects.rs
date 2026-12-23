@@ -160,6 +160,16 @@ mod tests {
     use crate::technologies::TechnologyKind;
 
     #[test]
+    fn a_folder_that_cannot_be_resolved_is_still_added_once() {
+        let missing = std::env::temp_dir().join("lcp-t066-pasta-que-nao-existe");
+        let mut catalog = ProjectCatalog::default();
+        assert!(catalog.add(Project::new(missing.clone(), vec![])));
+        assert!(!catalog.add(Project::new(missing.clone(), vec![])));
+        assert!(catalog.add(Project::new(missing.join("outra"), vec![])));
+        assert_eq!(catalog.projects().len(), 2);
+    }
+
+    #[test]
     fn catalog_rejects_duplicate_paths() {
         let mut catalog = ProjectCatalog::default();
         let project = Project::new(PathBuf::from("project"), vec![RuntimeKind::Rust]);
