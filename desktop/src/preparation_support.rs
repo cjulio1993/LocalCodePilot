@@ -699,7 +699,7 @@ pub(super) fn resolve_environment_plan_with_tools_directory(
                 },
                 detail: format!(
                     "Executar no projeto: {} {}",
-                    step.program,
+                    shown_program(&step.program),
                     step.args.join(" ")
                 ),
                 source: Some(PROJECT_MANIFEST_SOURCE.into()),
@@ -839,19 +839,54 @@ pub(super) fn command_argument_after(step: &InstallationStep, argument: &str) ->
         .map(|values| values[1].clone())
 }
 
+/// A requirement in the plan's confirmation. A version the project does not declare is not
+/// shown as a requirement: only what is installed, "Python 3.13.5 (instalado)" (O-1, T055).
+pub(super) fn requirement_line(requirement: &RuntimeRequirement) -> String {
+    if requirement.source == localcodepilot_core::environments::RequirementSource::Recommended
+        && let RequirementStatus::Available { version, .. } = &requirement.status
+    {
+        let runtime = requirement.runtime.to_string();
+        return if version.starts_with(&runtime) {
+            format!("{version} (instalado)")
+        } else {
+            format!("{runtime} {version} (instalado)")
+        };
+    }
+    let status = match &requirement.status {
+        RequirementStatus::Available { version, .. } => format!("instalado: {version}"),
+        RequirementStatus::Missing => "não encontrado".into(),
+        RequirementStatus::Incompatible {
+            installed_version, ..
+        } => format!("incompatível: {installed_version}"),
+        RequirementStatus::Pending => "verificando".into(),
+    };
+    format!(
+        "{} {} · {status}",
+        requirement.runtime, requirement.version.value
+    )
+}
+
+/// A program path as people read it: without Windows' `\\?\` prefix (O-2, T055). Only for
+/// display; the command still runs with the path as it is.
+fn shown_program(program: &str) -> String {
+    display_path(Path::new(program))
+}
+
 pub(super) fn installation_step_command(step: &InstallationStep) -> String {
     match &step.kind {
         // An argument with spaces is quoted, as typed in a terminal (`--override "--wait …"`).
-        InstallationStepKind::Command { program, args, .. } => std::iter::once(program.clone())
-            .chain(args.iter().map(|arg| {
-                if arg.contains(' ') {
-                    format!("\"{arg}\"")
-                } else {
-                    arg.clone()
-                }
-            }))
-            .collect::<Vec<_>>()
-            .join(" "),
+        InstallationStepKind::Command { program, args, .. } => {
+            std::iter::once(shown_program(program))
+                .chain(args.iter().map(|arg| {
+                    if arg.contains(' ') {
+                        format!("\"{arg}\"")
+                    } else {
+                        arg.clone()
+                    }
+                }))
+                .collect::<Vec<_>>()
+                .join(" ")
+        }
         InstallationStepKind::RefreshEnvironment => "Atualizar PATH".into(),
         InstallationStepKind::VerifyCommand { program, args, .. } => {
             std::iter::once(program.as_str())

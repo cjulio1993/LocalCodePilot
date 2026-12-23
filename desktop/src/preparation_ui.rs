@@ -419,20 +419,7 @@ impl LocalCodePilot {
                         if !plan.requirements.is_empty() {
                             ui.label(RichText::new("Requisitos").strong().size(12.0));
                             for requirement in &plan.requirements {
-                                let status = match &requirement.status {
-                                    RequirementStatus::Available { version, .. } => {
-                                        format!("instalado: {version}")
-                                    }
-                                    RequirementStatus::Missing => "não encontrado".into(),
-                                    RequirementStatus::Incompatible {
-                                        installed_version, ..
-                                    } => format!("incompatível: {installed_version}"),
-                                    RequirementStatus::Pending => "verificando".into(),
-                                };
-                                ui.label(format!(
-                                    "{} {} · {status}",
-                                    requirement.runtime, requirement.version.value
-                                ));
+                                ui.label(requirement_line(requirement));
                             }
                             ui.add_space(10.0);
                         }

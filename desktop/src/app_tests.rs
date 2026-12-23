@@ -1099,3 +1099,69 @@ fn exposes_only_the_backend_url_for_laravel_and_lumen() {
     process.args = ["run", "-d", "windows"].map(String::from).to_vec();
     assert!(!process_exposes_application_url(&flutter, &process));
 }
+
+#[test]
+fn a_version_the_project_does_not_declare_is_shown_as_installed_only() {
+    // O-1 (T055, CA-1 and CA-2).
+    use super::requirement_line;
+    let recommended = |version: &str| RuntimeRequirement {
+        runtime: RuntimeKind::Python,
+        command: "python".into(),
+        version: VersionConstraint::recommended("3.14"),
+        source: RequirementSource::Recommended,
+        status: RequirementStatus::Available {
+            version: version.into(),
+            path: PathBuf::from("python.exe"),
+        },
+    };
+    assert_eq!(
+        requirement_line(&recommended("Python 3.13.5")),
+        "Python 3.13.5 (instalado)"
+    );
+    assert_eq!(
+        requirement_line(&recommended("3.12.1")),
+        "Python 3.12.1 (instalado)"
+    );
+    // A version from the project's own files stays a requirement, compatible or not.
+    let declared = RuntimeRequirement {
+        runtime: RuntimeKind::Python,
+        command: "python".into(),
+        version: VersionConstraint::declared("3.11"),
+        source: RequirementSource::VersionFile(PathBuf::from(".python-version")),
+        status: RequirementStatus::Incompatible {
+            installed_version: "Python 3.13.5".into(),
+            required_version: "3.11".into(),
+            path: PathBuf::from("python.exe"),
+        },
+    };
+    assert_eq!(
+        requirement_line(&declared),
+        "Python 3.11 · incompatível: Python 3.13.5"
+    );
+}
+
+#[test]
+fn step_commands_are_shown_without_the_verbatim_prefix() {
+    // O-2 (T055, CA-3 and CA-4): only the text changes; the step keeps its path.
+    use super::installation_step_command;
+    let program = r"\\?\C:\projetos\api\.venv\Scripts\python.exe".to_owned();
+    let step = InstallationStep {
+        label: "Instalar dependências Python na .venv".into(),
+        detail: String::new(),
+        source: None,
+        requires_elevation: false,
+        kind: InstallationStepKind::Command {
+            program: program.clone(),
+            args: vec!["-m".into(), "pip".into(), "install".into()],
+            working_directory: PathBuf::from(r"C:\projetos\api"),
+        },
+    };
+    assert_eq!(
+        installation_step_command(&step),
+        r"C:\projetos\api\.venv\Scripts\python.exe -m pip install"
+    );
+    assert!(matches!(
+        &step.kind,
+        InstallationStepKind::Command { program: kept, .. } if *kept == program
+    ));
+}

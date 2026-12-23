@@ -23,6 +23,12 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
   - com vários serviços, **Ver logs** do Resumo abre o serviço que serve o site.
 - **Iniciar** num projeto recém-clonado: quando só faltam dependências que o app sabe instalar (Laravel, Node, Python e outros), a ação principal passa a ser **Iniciar**, em vez de **Instalar dependências**. O app mostra o plano e pede confirmação antes de instalar; depois continua o início sozinho, com as confirmações de banco e migrations de sempre. Se a instalação falhar ou for cancelada, nada é iniciado; uma instalação cancelada aparece como **Parado**, com "Instalação cancelada. Nenhum serviço do projeto foi iniciado. Para continuar, selecione Iniciar."
 
+### Corrigido
+
+- Depois de **Parar** (ou Iniciar) um Compose, o card mostra o novo estado em poucos segundos: o app lê primeiro os containers e só depois refaz a leitura completa dos projetos. Antes, o card podia continuar em Rodando por até 30 segundos, conforme a quantidade de projetos.
+- Na confirmação do preparo, uma versão de Python que o projeto não declara aparece só como instalada ("Python 3.13.5 (instalado)"), sem parecer uma exigência do projeto.
+- Os comandos da confirmação e dos logs do preparo mostram o caminho do Python da `.venv` sem o prefixo técnico `\\?\`.
+
 ## [1.0.0-beta.1] - 2026-12-23
 
 ### Alterado
