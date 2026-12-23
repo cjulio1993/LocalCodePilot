@@ -30,6 +30,8 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ### Corrigido
 
+- Num sistema sem IPv6, as portas livres não aparecem mais como ocupadas (#234): antes, os projetos com porta conhecida não iniciavam e mostravam "Outro programa está usando a porta". Agora a verificação usa só o endereço IPv4 quando o IPv6 não existe.
+
 - Uma pasta de busca desconectada (HD externo, pasta de rede) não some mais da configuração (#234): ela continua na lista, marcada como **Indisponível**, com "Esta pasta não está acessível agora. Reconecte o dispositivo ou a rede e selecione Atualizar."; a busca examina só as pastas acessíveis, e adicionar ou remover outra pasta não a apaga. Só **Remover** (ou **Restaurar pastas padrão**) a tira da lista. O link passa a se chamar **Ver {n} pastas de busca**.
 - Depois de **Parar** (ou Iniciar) um Compose, o card mostra o novo estado em poucos segundos: o app lê primeiro os containers e só depois refaz a leitura completa dos projetos. Antes, o card podia continuar em Rodando por até 30 segundos, conforme a quantidade de projetos.
 - Na confirmação do preparo, uma versão de Python que o projeto não declara aparece só como instalada ("Python 3.13.5 (instalado)"), sem parecer uma exigência do projeto.

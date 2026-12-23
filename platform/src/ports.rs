@@ -243,16 +243,31 @@ fn loopback_port_available(address: IpAddr, port: Port) -> Option<bool> {
             drop(listener);
             Some(true)
         }
-        Err(error)
-            if matches!(
-                error.kind(),
-                ErrorKind::AddrNotAvailable | ErrorKind::Unsupported
-            ) =>
-        {
-            None
-        }
+        Err(error) if says_nothing_about_the_port(&error) => None,
         Err(_) => Some(false),
     }
+}
+
+/// The system code for "address family not supported" (EAFNOSUPPORT, WSAEAFNOSUPPORT).
+#[cfg(target_os = "windows")]
+const ADDRESS_FAMILY_UNSUPPORTED: i32 = 10047;
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
+const ADDRESS_FAMILY_UNSUPPORTED: i32 = 47;
+#[cfg(not(any(
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "freebsd"
+)))]
+const ADDRESS_FAMILY_UNSUPPORTED: i32 = 97;
+
+/// A bind can fail because the address itself is unusable here (a system without IPv6, an
+/// interface missing): that says nothing about the port, which only the other address can tell.
+fn says_nothing_about_the_port(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        ErrorKind::AddrNotAvailable | ErrorKind::Unsupported
+    ) || error.raw_os_error() == Some(ADDRESS_FAMILY_UNSUPPORTED)
 }
 
 pub fn terminate_process_tree(process_id: u32) -> Result<(), String> {
@@ -726,6 +741,20 @@ LISTEN 0 128 10.0.0.2:22 0.0.0.0:* users:((\"sshd\",pid=8,fd=3))";
     }
 
     #[test]
+    fn a_free_port_is_available() {
+        let port = TcpListener::bind(("127.0.0.1", 0))
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+
+        assert_eq!(
+            inspect_tcp_port(Port::new(port).unwrap()),
+            PortAvailability::Available
+        );
+    }
+
+    #[test]
     fn reports_a_bound_local_port_as_occupied() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -734,6 +763,21 @@ LISTEN 0 128 10.0.0.2:22 0.0.0.0:* users:((\"sshd\",pid=8,fd=3))";
             inspect_tcp_port(Port::new(port).unwrap()),
             PortAvailability::Occupied { .. }
         ));
+    }
+
+    #[test]
+    fn a_system_without_ipv6_does_not_make_every_port_busy() {
+        let no_ipv6 = std::io::Error::from_raw_os_error(ADDRESS_FAMILY_UNSUPPORTED);
+        assert!(says_nothing_about_the_port(&no_ipv6));
+        assert!(says_nothing_about_the_port(&std::io::Error::from(
+            ErrorKind::AddrNotAvailable
+        )));
+        assert!(!says_nothing_about_the_port(&std::io::Error::from(
+            ErrorKind::AddrInUse
+        )));
+        assert!(!says_nothing_about_the_port(&std::io::Error::from(
+            ErrorKind::PermissionDenied
+        )));
     }
 
     #[test]
