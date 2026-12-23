@@ -4,8 +4,7 @@
 
 use crate::compose_safety::ComposeName;
 use crate::containers::{
-    ContainerEngine, ContainerProject, ContainerService, RuntimeContainer, path_is_within,
-    same_folder,
+    ContainerEngine, ContainerProject, ContainerService, FolderKey, RuntimeContainer, same_folder,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -284,16 +283,14 @@ pub struct ContainerOverview<'a> {
 /// the same Compose project name; anything less certain goes to `others`.
 fn belongs_to_environment(
     container: &RuntimeContainer,
-    environment: &ContainerProject,
+    container_folder: Option<&FolderKey>,
+    environment_folder: &FolderKey,
     name: Option<&ComposeName>,
 ) -> bool {
     let Some(name) = name else {
         return false;
     };
-    container
-        .project_directory
-        .as_deref()
-        .is_some_and(|folder| same_folder(folder, &environment.directory))
+    container_folder.is_some_and(|folder| folder.same(environment_folder))
         && container.compose_project.as_deref() == Some(name.value())
 }
 
@@ -304,20 +301,43 @@ pub fn group_containers<'a>(
     names: &'a HashMap<PathBuf, ComposeName>,
     containers: &'a [RuntimeContainer],
 ) -> ContainerOverview<'a> {
+    // Each folder's key is built once: rebuilding both keys for every pair compared made
+    // this take hundreds of milliseconds per frame with many projects and containers (T065).
+    let catalog_keys = catalog
+        .iter()
+        .map(|(_, root)| FolderKey::of(root))
+        .collect::<Vec<_>>();
+    let name_keys = names
+        .iter()
+        .map(|(folder, name)| (FolderKey::of(folder), name))
+        .collect::<Vec<_>>();
+    let container_keys = containers
+        .iter()
+        .map(|container| container.project_directory.as_deref().map(FolderKey::of))
+        .collect::<Vec<_>>();
     let mut claimed = vec![false; containers.len()];
     let mut projects: Vec<ProjectGroup<'a>> = Vec::new();
+    let mut project_keys: Vec<FolderKey> = Vec::new();
     for environment in environments {
+        let environment_key = FolderKey::of(&environment.directory);
         let name = names.get(&environment.directory).or_else(|| {
-            names
+            name_keys
                 .iter()
-                .find(|(folder, _)| same_folder(folder, &environment.directory))
-                .map(|(_, name)| name)
+                .find(|(folder, _)| folder.same(&environment_key))
+                .map(|(_, name)| *name)
         });
         let mut services = Vec::new();
         let mut own = containers
             .iter()
             .enumerate()
-            .filter(|(_, container)| belongs_to_environment(container, environment, name))
+            .filter(|(index, container)| {
+                belongs_to_environment(
+                    container,
+                    container_keys[*index].as_ref(),
+                    &environment_key,
+                    name,
+                )
+            })
             .collect::<Vec<_>>();
         for declared in &environment.services {
             let before = services.len();
@@ -362,10 +382,11 @@ pub fn group_containers<'a>(
         // The deepest catalogued folder that contains the environment.
         let owner = catalog
             .iter()
-            .filter(|(_, root)| path_is_within(&environment.directory, root))
-            .max_by_key(|(_, root)| root.components().count());
-        let (project_name, root) = match owner {
-            Some((name, root)) => (*name, *root),
+            .zip(&catalog_keys)
+            .filter(|(_, key)| environment_key.is_within(key))
+            .max_by_key(|(_, key)| key.depth());
+        let (project_name, root, root_key) = match owner {
+            Some(((name, root), key)) => (*name, *root, key.clone()),
             None => (
                 environment
                     .directory
@@ -373,18 +394,19 @@ pub fn group_containers<'a>(
                     .and_then(|name| name.to_str())
                     .unwrap_or_default(),
                 environment.directory.as_path(),
+                environment_key.clone(),
             ),
         };
-        match projects
-            .iter_mut()
-            .find(|project| same_folder(project.root, root))
-        {
-            Some(project) => project.environments.push(group),
-            None => projects.push(ProjectGroup {
-                root,
-                name: project_name,
-                environments: vec![group],
-            }),
+        match project_keys.iter().position(|key| key.same(&root_key)) {
+            Some(index) => projects[index].environments.push(group),
+            None => {
+                project_keys.push(root_key);
+                projects.push(ProjectGroup {
+                    root,
+                    name: project_name,
+                    environments: vec![group],
+                });
+            }
         }
     }
     let others = containers

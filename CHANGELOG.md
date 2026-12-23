@@ -6,6 +6,12 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ## [Não publicado]
 
+### Corrigido
+
+- Com muitos projetos e ambientes Compose, a **Ajuda** deixava a janela sem responder: a cada quadro, ela refazia o agrupamento dos containers uma vez para cada projeto. Com 240 projetos e 150 ambientes, um quadro levava 17,8 s; agora leva menos de 30 ms.
+- A página de um projeto e a lista de Projetos ficavam lentas com muitos ambientes Compose e containers: o agrupamento comparava as pastas refazendo, a cada comparação, a forma normalizada de cada caminho. Agora cada pasta é normalizada uma vez. No mesmo teste, o pior quadro da página do projeto caiu de 417 ms para 45 ms, e o da lista, de 132 ms para 47 ms.
+- O registro de lentidão (`lentidao.log`) passa a dizer qual parte da página de um projeto demorou: resumo, processos, containers, banco, logs ou detalhes.
+
 ## [1.0.0-rc.2] - 2026-12-23
 
 ### Corrigido

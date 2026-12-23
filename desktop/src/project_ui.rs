@@ -1198,6 +1198,23 @@ impl LocalCodePilot {
         service_hit(query, &self.search_candidates(project))
     }
 
+    /// How many projects are in trouble, with the container grouping built once: Ajuda
+    /// rebuilt it for each project, every frame, which froze the app with many projects (T065).
+    pub(super) fn projects_with_problem(&self) -> usize {
+        let catalog = self.container_catalog();
+        let names = self.compose_name_map();
+        let overview = self.container_overview(&catalog, &names);
+        let folders = self.distinguishing_folders();
+        self.projects
+            .iter()
+            .filter(|project| {
+                self.project_summary_in(project, &overview, Some(&folders))
+                    .state
+                    == ProjectState::Problem
+            })
+            .count()
+    }
+
     fn summaries(&self) -> Summaries {
         let query = self.search.trim().to_lowercase();
         let catalog = self.container_catalog();
