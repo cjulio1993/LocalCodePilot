@@ -525,8 +525,9 @@ enum ProjectCardAction {
 }
 
 enum DiscoveryEvent {
-    /// The projects, and the folders where the search stopped (T057).
-    Projects(Vec<Project>, Vec<PathBuf>),
+    /// The projects, the folders where the search stopped (T057) and the folders it could
+    /// not read (T060).
+    Projects(Vec<Project>, Vec<PathBuf>, Vec<PathBuf>),
     Processes(Vec<ProjectProcess>),
     Environments(HashMap<PathBuf, ProjectEnvironment>),
     Failed(String),
@@ -584,6 +585,8 @@ pub struct LocalCodePilot {
     /// Folders added by the person where the last search stopped, though their subfolders
     /// hold other projects (T057).
     stopped_roots: Vec<PathBuf>,
+    /// Folders the last search could not read: the list may be incomplete (T060).
+    unreadable_folders: Vec<PathBuf>,
     scan_root_migration: Option<ScanRootMigration>,
     discovery: Option<Receiver<DiscoveryEvent>>,
     workspace_state: config::WorkspaceState,
@@ -748,6 +751,7 @@ impl LocalCodePilot {
             unavailable_roots,
             deep_scan_roots,
             stopped_roots: Vec::new(),
+            unreadable_folders: Vec::new(),
             scan_root_migration,
             discovery: Some(receiver),
             workspace_state,
@@ -887,9 +891,10 @@ impl LocalCodePilot {
             return;
         };
         match receiver.try_recv() {
-            Ok(DiscoveryEvent::Projects(projects, stopped)) => {
+            Ok(DiscoveryEvent::Projects(projects, stopped, unreadable)) => {
                 self.discovery_error = None;
                 self.stopped_roots = stopped;
+                self.unreadable_folders = unreadable;
                 self.notify(format!(
                     "{} projeto(s) encontrado(s) · atualizando diagnósticos...",
                     projects.len()
@@ -1191,6 +1196,22 @@ impl LocalCodePilot {
         if let Some(root) = search_below {
             self.search_subfolders_too(ctx, root);
         }
+        // Folders the search could not read: the list may miss projects (T060, #234).
+        if !self.unreadable_folders.is_empty() {
+            ui.add_space(6.0);
+            let sentence = unreadable_folders_sentence(self.unreadable_folders.len());
+            let folders = unreadable_folders_details(&self.unreadable_folders);
+            let mut paths = |ui: &mut egui::Ui| notice::detail_line(ui, &folders);
+            notice::Notice::new(egui::Id::unique("pastas-nao-examinadas"), &sentence)
+                .resolve_label(UNREADABLE_DETAILS)
+                .show(
+                    ui,
+                    notice::NoticeParts {
+                        resolve: Some(&mut paths),
+                        details: None,
+                    },
+                );
+        }
         if toggle_roots {
             self.project_ui.show_roots = !self.project_ui.show_roots;
         }
@@ -1462,7 +1483,11 @@ fn spawn_discovery(
         let Ok(catalog) = service.discover();
         let projects = catalog.into_projects();
         if sender
-            .send(DiscoveryEvent::Projects(projects.clone(), scan.stopped))
+            .send(DiscoveryEvent::Projects(
+                projects.clone(),
+                scan.stopped,
+                scan.unreadable,
+            ))
             .is_err()
         {
             return;
@@ -1727,6 +1752,22 @@ fn project_count_text(count: usize) -> String {
 }
 
 pub(super) const SEARCH_SUBFOLDERS: &str = "Procurar também nas subpastas";
+pub(super) const UNREADABLE_DETAILS: &str = "Detalhes";
+
+/// The notice of a search that could not read every folder (T060).
+pub(crate) fn unreadable_folders_sentence(count: usize) -> String {
+    let folders = if count == 1 {
+        "1 pasta".to_owned()
+    } else {
+        format!("{count} pastas")
+    };
+    format!("Não foi possível examinar {folders}. A lista de projetos pode estar incompleta.")
+}
+
+pub(crate) fn unreadable_folders_details(folders: &[PathBuf]) -> String {
+    let paths: Vec<_> = folders.iter().map(|folder| display_path(folder)).collect();
+    format!("Pastas não examinadas: {}.", paths.join("; "))
+}
 
 /// T057: the folder by its name; the full path is in the notice's details.
 pub(crate) fn stopped_root_sentence(root: &Path) -> String {

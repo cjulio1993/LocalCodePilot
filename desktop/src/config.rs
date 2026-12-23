@@ -665,6 +665,27 @@ mod tests {
     }
 
     #[test]
+    fn a_partial_search_says_how_many_folders_and_which() {
+        assert_eq!(
+            crate::app::unreadable_folders_sentence(1),
+            "Não foi possível examinar 1 pasta. A lista de projetos pode estar incompleta."
+        );
+        assert_eq!(
+            crate::app::unreadable_folders_sentence(2),
+            "Não foi possível examinar 2 pastas. A lista de projetos pode estar incompleta."
+        );
+        let folders = [Path::new("dev").join("api"), Path::new("dev").join("fotos")];
+        assert_eq!(
+            crate::app::unreadable_folders_details(&folders),
+            format!(
+                "Pastas não examinadas: {}; {}.",
+                folders[0].display(),
+                folders[1].display()
+            )
+        );
+    }
+
+    #[test]
     fn an_older_history_confirms_no_command() {
         // A state saved before LCP-SEC-001 knows the command line of a service, not the
         // identity the person confirmed: the first start after the update still asks.
