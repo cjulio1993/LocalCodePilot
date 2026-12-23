@@ -1062,12 +1062,14 @@ impl LocalCodePilot {
         }
     }
 
-    /// "Cancelar o preparo": acknowledged at once; the job stops at its next check.
+    /// "Cancelar o preparo": acknowledged at once; the job stops at its next check. The
+    /// notification, a live region, makes screen readers announce it (T056, CA-7).
     pub(super) fn cancel_database_preparation(&mut self, project: &Path) {
         if let Some(job) = self.database.jobs.get(project)
             && job.cancel_state() == Some(false)
         {
             job.cancel.request();
+            self.notify(CANCELLING);
         }
     }
 
