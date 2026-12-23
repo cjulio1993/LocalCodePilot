@@ -12,11 +12,13 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ### Adicionado
 
+- Bancos configurados por `DATABASE_URL` (Prisma, Symfony, Rails, Django com dj-database-url) e pelos nomes de bibliotecas Node (`DB_CLIENT`/`DB_DIALECT`/`DB_TYPE`, `DB_NAME`, `DB_USER`, `DB_PASS`) passam a ser reconhecidos e testados como os do Laravel; `DB_CONNECTION` continua tendo prioridade. Uma URL com opções que mudam o login (como `sslmode`) não é testada e não impede o início: o cartão diz **Não foi possível verificar a conexão do banco. A URL usa opções que este teste não aplica.**, e Detalhes técnicos lista as opções. O app não altera um `.env` lido por `DATABASE_URL` ou por nomes de Node, e **Usar outra porta** deixa de ser oferecido para `wp-config.php`, onde uma linha `DB_PORT` não teria efeito.
 - Base da telemetria opcional (fase 1): consentimento, identificador aleatório de instalação, cinco eventos sem dados de projeto e envio em lotes com limites. **Nas versões publicadas ela fica oculta e inativa:** o executável não tem destino de coleta, a opção não aparece e nada é coletado nem enviado. Detalhes em `docs/DETALHES-TECNICOS.md`.
 - Telemetria opcional (fase 2, ainda oculta nas versões publicadas): cada lote leva só o SHA-256 do segredo da instalação, e **Excluir dados enviados**, com confirmação, pede ao serviço de coleta a exclusão dos dados desta instalação, avisando o sucesso só depois da confirmação do serviço.
 
 ### Corrigido
 
+- O preparo do SQL Server voltou a funcionar: o registro da Microsoft retirou a imagem `2022-CU28` que o app fixava, e o download falhava com "not found". O app passa a usar a `2022-CU28-GDR1` (atualização de segurança da mesma versão), também fixada pelo digest; containers criados com a imagem anterior continuam reconhecidos como do LocalCodePilot.
 - Logo depois de ligar o Podman (ou o Docker), o motor podia aparecer como **Com problema** até **Verificar de novo**, ou voltar a "parado" por alguns segundos: a única verificação rodava antes de o motor terminar de subir. Agora ele aparece como **Iniciando** até uma verificação confirmar que o motor e o Compose respondem, repetida a cada 2 segundos por até 60 segundos; se não confirmar, o aviso diz "Não foi possível confirmar se o {motor} iniciou." com **Verificar de novo**, e o projeto não é iniciado.
 - Em **Ambiente**, a confirmação para ligar um motor sem projeto mostrava **Ligar e iniciar**; agora o botão é **Ligar o {motor}**. Quando há um projeto Compose para iniciar, a confirmação avisa: "Depois de ligar, você confirma o comando do Compose antes de ele rodar."
 

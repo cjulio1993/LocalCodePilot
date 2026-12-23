@@ -217,7 +217,7 @@ const SECTIONS: &[HelpSection] = &[
         title: "Bancos de dados",
         blocks: &[
             Block::Text(
-                "O LocalCodePilot testa a conexão com os dados de acesso do projeto (banco, usuário e senha do .env ou do wp-config.php). Banco de dados conectado só aparece depois desse teste; uma porta aberta ou um container ativo não bastam. Se o banco impede o início, o projeto fica Parado ou Com problema, e o cartão diz o motivo por escrito.",
+                "O LocalCodePilot testa a conexão com os dados de acesso do projeto (banco, usuário e senha do .env, inclusive por DATABASE_URL, ou do wp-config.php). Banco de dados conectado só aparece depois desse teste; uma porta aberta ou um container ativo não bastam. Se o banco impede o início, o projeto fica Parado ou Com problema, e o cartão diz o motivo por escrito.",
             ),
             Block::Item(
                 "Preparo de PostgreSQL, MySQL ou MariaDB",

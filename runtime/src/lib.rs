@@ -16,6 +16,7 @@ pub mod connection_edit;
 pub mod database_connection;
 pub mod database_packages;
 pub mod database_servers;
+mod database_url;
 pub mod databases;
 pub mod entry_languages;
 pub mod sql_server_container;

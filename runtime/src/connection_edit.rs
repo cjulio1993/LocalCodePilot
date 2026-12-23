@@ -101,7 +101,35 @@ fn defining_lines(contents: &str, wordpress: bool, name: &str) -> Vec<usize> {
 pub fn connection_fields(source: &Path) -> Option<Vec<ConnectionField>> {
     let wordpress = is_wordpress(source)?;
     let contents = String::from_utf8(std::fs::read(source).ok()?).ok()?;
-    Some(fields_of(&contents, wordpress))
+    editable(&contents, wordpress).then(|| fields_of(&contents, wordpress))
+}
+
+/// Whether "Usar outra porta" can write `DB_PORT` in `source`: a `.env` in Laravel's format.
+/// Not a `wp-config.php` (PHP, not `KEY=value` lines), and not a `.env` set by `DATABASE_URL`
+/// or by Node names, where a `DB_PORT` line would change nothing for the project (T053).
+pub fn port_setting_editable(source: &Path) -> bool {
+    is_wordpress(source) == Some(false)
+        && std::fs::read_to_string(source).is_ok_and(|contents| editable(&contents, false))
+}
+
+/// Whether the app edits this file: `wp-config.php`, or a `.env` in Laravel's format, with
+/// `DB_CONNECTION`. A `.env` set by `DATABASE_URL` or by the names of Node libraries
+/// (`DB_USER`, `DB_PASS`) is only read: writing `DB_USERNAME` there would change nothing for
+/// the project, and a URL is one value the app does not rewrite (T053).
+fn editable(contents: &str, wordpress: bool) -> bool {
+    wordpress
+        || dotenv_value(contents, "DB_CONNECTION").is_some()
+        || ![
+            "DATABASE_URL",
+            "DB_USER",
+            "DB_PASS",
+            "DB_NAME",
+            "DB_CLIENT",
+            "DB_DIALECT",
+            "DB_TYPE",
+        ]
+        .iter()
+        .any(|key| dotenv_value(contents, key).is_some())
 }
 
 fn fields_of(contents: &str, wordpress: bool) -> Vec<ConnectionField> {
@@ -256,6 +284,9 @@ pub fn write_connection_fields(
     changes: &[(ConnectionKey, String)],
 ) -> Result<String, String> {
     let wordpress = is_wordpress(source).ok_or("formato de arquivo não suportado")?;
+    if !editable(contents, wordpress) {
+        return Err("formato de arquivo não suportado".to_owned());
+    }
     let newline = if contents.contains("\r\n") {
         "\r\n"
     } else {
@@ -384,6 +415,28 @@ mod tests {
             port: Some(3306),
             compose_service: None,
         })
+    }
+
+    #[test]
+    fn a_dotenv_set_by_database_url_or_node_names_is_only_read() {
+        let source = Path::new("/projeto/.env");
+        for contents in [
+            "DATABASE_URL=postgres://app:x@localhost/loja\n",
+            "DB_CLIENT=pg\nDB_USER=app\nDB_PASS=x\nDB_NAME=loja\n",
+        ] {
+            assert!(!editable(contents, false), "{contents}");
+            assert!(
+                write_connection_fields(contents, source, &[(ConnectionKey::User, "novo".into())])
+                    .is_err(),
+                "{contents}"
+            );
+        }
+        // Laravel's format stays editable, with or without a DATABASE_URL line.
+        assert!(editable(
+            "DB_CONNECTION=pgsql\nDATABASE_URL=postgres://x\n",
+            false
+        ));
+        assert!(editable("DB_DATABASE=loja\nDB_USERNAME=app\n", false));
     }
 
     #[test]

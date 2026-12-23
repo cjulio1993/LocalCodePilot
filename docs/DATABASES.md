@@ -2,6 +2,8 @@
 
 O LocalCodePilot identifica `DB_CONNECTION`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME` e `DB_PASSWORD` em arquivos `.env` e `.env.local` do projeto (e, em repositórios Git, de seus módulos), além das constantes `DB_*` do `wp-config.php`. São reconhecidos PostgreSQL (`pgsql`), MySQL, MariaDB, SQL Server (`sqlsrv`/`mssql`) e SQLite.
 
+Sem `DB_CONNECTION`, o `.env` também é lido por `DATABASE_URL` (`postgresql://`, `mysql://`, `mariadb://`, `sqlserver://`, com variações como `postgresql+asyncpg` e `mysql2`) e pelos nomes de bibliotecas Node: `DB_CLIENT`, `DB_DIALECT` ou `DB_TYPE` para o banco, com `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` e `DB_PASS`. A ordem é `DB_CONNECTION`, depois `DATABASE_URL`, depois os nomes de Node. Caracteres codificados (`%40`) e endereços IPv6 (`[::1]`) são lidos; uma URL escrita com variáveis (`${DB_HOST}`) não é testada. Opções que mudam o login (`sslmode`, `sslrootcert`, `options`, `socket`, `authSource`, vários hosts…) não são aplicadas pelo teste: o projeto inicia sem a confirmação do login, o cartão diz "Não foi possível verificar a conexão do banco. A URL usa opções que este teste não aplica." e Detalhes técnicos lista só os nomes das opções. Um `.env` lido por `DATABASE_URL` ou por nomes de Node não é alterado pelo app: **Corrigir conexão**, a senha criada para o PostgreSQL e **Usar outra porta** ficam indisponíveis nele, com o motivo. SQLite por `DATABASE_URL` (`file:./dev.db`) ou por nome de Node fica com o próprio projeto.
+
 ## Teste de conexão
 
 Para PostgreSQL, MySQL, MariaDB e SQL Server, o desktop testa o login com o banco, o usuário e a senha do próprio projeto. O cartão só mostra **Banco de dados conectado.** depois que o banco aceita esse login; uma porta aberta ou um container ativo não bastam. O teste diferencia:
@@ -92,6 +94,6 @@ A CLI mostra o banco detectado e testa só a porta TCP de endereços de loopback
 
 ## Limites
 
-- Projetos que usam só `DATABASE_URL`, configurações de Spring, Django ou .NET sem `DB_CONNECTION`, ou provedores de nuvem ainda não são reconhecidos.
+- Configurações de Spring, Django (`settings.py`) ou .NET e provedores de nuvem ainda não são reconhecidos.
 - O app não cria tabelas nem executa migrations.
 - MongoDB e Redis não são cobertos.

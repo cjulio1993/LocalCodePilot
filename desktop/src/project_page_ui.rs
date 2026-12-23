@@ -467,28 +467,32 @@ impl LocalCodePilot {
                 });
             ui.add_space(4.0);
         }
-        ui.horizontal_wrapped(|ui| {
-            if let Some(fix) = extras
-                .failure
-                .as_ref()
-                .and_then(|failure| failure.detail_fix)
-                && ui.button(fix.label()).clicked()
-            {
-                *action = Some(ProjectCardAction::DatabaseFix(project.path.clone(), fix));
-            }
-            if extras.can_stop && ui.button("Parar o banco de dados").clicked() {
-                *action = Some(ProjectCardAction::StopDatabase(project.path.clone()));
-            }
-            if extras.remote && ui.button("Testar conexão").clicked() {
-                *action = Some(ProjectCardAction::TestRemoteDatabase(project.path.clone()));
-            }
-            // The access data in the project's own file (T040, CA-1).
-            if self.connection_form_target(&project.path).is_some()
-                && ui.button("Alterar dados de conexão").clicked()
-            {
-                *action = Some(ProjectCardAction::EditConnection(project.path.clone()));
-            }
-        });
+        let detail_fix = extras
+            .failure
+            .as_ref()
+            .and_then(|failure| failure.detail_fix);
+        let editable = self.connection_form_target(&project.path).is_some();
+        // No empty row when there is no action: it left a gap before Logs (T053).
+        let any_action = detail_fix.is_some() || extras.can_stop || extras.remote || editable;
+        if any_action {
+            ui.horizontal_wrapped(|ui| {
+                if let Some(fix) = detail_fix
+                    && ui.button(fix.label()).clicked()
+                {
+                    *action = Some(ProjectCardAction::DatabaseFix(project.path.clone(), fix));
+                }
+                if extras.can_stop && ui.button("Parar o banco de dados").clicked() {
+                    *action = Some(ProjectCardAction::StopDatabase(project.path.clone()));
+                }
+                if extras.remote && ui.button("Testar conexão").clicked() {
+                    *action = Some(ProjectCardAction::TestRemoteDatabase(project.path.clone()));
+                }
+                // The access data in the project's own file (T040, CA-1).
+                if editable && ui.button("Alterar dados de conexão").clicked() {
+                    *action = Some(ProjectCardAction::EditConnection(project.path.clone()));
+                }
+            });
+        }
         if let Some(file) = self.credential_change_file(&project.path) {
             ui.horizontal_wrapped(|ui| {
                 ui.label(

@@ -598,6 +598,12 @@ impl LocalCodePilot {
                 continue;
             };
             let credentials = read_credentials(requirement);
+            // A `DATABASE_URL` with login options the test does not apply (`sslmode`…): the
+            // test cannot confirm the login, so it does not hold the start either; the card
+            // says it was not verified and why (T053).
+            if !credentials.url_options.is_empty() {
+                continue;
+            }
             // A fresh test: the card may be from an earlier check.
             let test = test_connection(requirement, &credentials, DATABASE_LOGIN_TIMEOUT);
             let outcome = test.as_ref().map(|test| test.outcome.clone());
@@ -633,7 +639,7 @@ impl LocalCodePilot {
             {
                 return DatabaseGate::Blocked(DatabaseFailure {
                     reason: port_taken,
-                    fix: can_manage.then_some(DatabaseFix::OtherPort),
+                    fix: other_port(requirement).filter(|_| can_manage),
                     detail_fix: None,
                     retry: false,
                     details: vec![],
@@ -650,7 +656,7 @@ impl LocalCodePilot {
                 return DatabaseGate::Blocked(DatabaseFailure {
                     reason: status_now.rejection().unwrap_or_default(),
                     fix: None,
-                    detail_fix: can_manage.then_some(DatabaseFix::OtherPort),
+                    detail_fix: other_port(requirement).filter(|_| can_manage),
                     retry: false,
                     details: vec![
                         "O servidor nesta porta não é o do LocalCodePilot; nada foi alterado nele."
@@ -695,7 +701,7 @@ impl LocalCodePilot {
             if managed.is_none() && listener {
                 return DatabaseGate::Blocked(DatabaseFailure {
                     reason: port_taken,
-                    fix: Some(DatabaseFix::OtherPort),
+                    fix: other_port(requirement),
                     detail_fix: None,
                     retry: false,
                     details: vec![],
@@ -820,7 +826,7 @@ impl LocalCodePilot {
             return Some(DatabaseGate::Blocked(DatabaseFailure {
                 reason: plain_reason(),
                 fix: None,
-                detail_fix: Some(DatabaseFix::OtherPort),
+                detail_fix: other_port(requirement),
                 retry: false,
                 details: vec![
                     "O servidor nesta porta não é o do LocalCodePilot; nada foi alterado nele."
@@ -834,7 +840,7 @@ impl LocalCodePilot {
         if listener {
             return Some(DatabaseGate::Blocked(DatabaseFailure {
                 reason: format!("A porta {port} {PORT_TAKEN}"),
-                fix: Some(DatabaseFix::OtherPort),
+                fix: other_port(requirement),
                 detail_fix: None,
                 retry: false,
                 details: vec![],
@@ -2188,6 +2194,13 @@ pub(super) fn sha256_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
+/// "Usar outra porta", when the project's file is one where `DB_PORT` sets the port: not a
+/// `DATABASE_URL`, Node names or `wp-config.php` (T053). There the card explains without it.
+fn other_port(requirement: &DatabaseRequirement) -> Option<DatabaseFix> {
+    localcodepilot_runtime::connection_edit::port_setting_editable(&requirement.source)
+        .then_some(DatabaseFix::OtherPort)
+}
+
 /// `contents` with `DB_PORT` set to `to` (the line is added when missing). Nothing else
 /// changes, line endings included.
 fn with_port(contents: &str, to: u16) -> String {
@@ -2947,8 +2960,21 @@ impl DatabaseStatus {
                 "O banco de dados deste projeto não está rodando.".into()
             }
             Some(ConnectionOutcome::InsufficientData) => {
-                "Conexão não verificada: faltam dados de acesso que o aplicativo consiga ler."
-                    .into()
+                // Login options of a DATABASE_URL: the data is there, the test just does not
+                // log in the way the project does (T053).
+                let options = self.connection.as_ref().and_then(|test| {
+                    test.insufficient
+                        .iter()
+                        .find(|line| line.starts_with("a URL usa opções"))
+                });
+                // The option names go to "Detalhes técnicos" (the "não testado" line).
+                match options {
+                    Some(_) => "Não foi possível verificar a conexão do banco. A URL usa opções que este teste não aplica.".into(),
+                    None => {
+                        "Conexão não verificada: faltam dados de acesso que o aplicativo consiga ler."
+                            .into()
+                    }
+                }
             }
             Some(ConnectionOutcome::TimedOut) => {
                 "Conexão não verificada: o banco não respondeu a tempo.".into()

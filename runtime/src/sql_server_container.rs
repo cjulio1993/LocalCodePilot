@@ -9,7 +9,7 @@
 //! data folder, the initial settings and the administrator login differ (`ContainerKind`).
 //!
 //! Agreed with product in `.internal/conversas/2026-11-20-t019-06-sql-server.md`:
-//! - pinned image (`2022-CU28-ubuntu-22.04` by digest), Developer edition, terms link of that
+//! - pinned image (`2022-CU28-GDR1-ubuntu-22.04` by digest), Developer edition, terms link of that
 //!   edition and version; the three change together;
 //! - the container gets an initial `sa` password through a temporary `--env-file` (never the
 //!   command line); the engine keeps it in the container's settings, so it is replaced right
@@ -31,8 +31,14 @@ use std::{
 };
 
 /// The pinned image: version, digest and license terms go together.
-pub const IMAGE: &str = "mcr.microsoft.com/mssql/server:2022-CU28-ubuntu-22.04@sha256:4525e3efac9f3e241cb003bb2ff2a82818b502f37e12049d788b1a9fa7e13b7f";
-pub const VERSION_LABEL: &str = "SQL Server 2022 (CU28), edição Developer";
+pub const IMAGE: &str = "mcr.microsoft.com/mssql/server:2022-CU28-GDR1-ubuntu-22.04@sha256:aa8b3d8c1fcfbc2613c30c9f47df4cdb83cca7d1af3793809be23d9268dc8aff";
+pub const VERSION_LABEL: &str = "SQL Server 2022 (CU28 GDR1), edição Developer";
+/// Images pinned by earlier versions, still recognized on the containers they created: the
+/// registry dropped the plain CU28 tag in December 2026, and a container made from it keeps
+/// its data and stays the app's. New containers use `IMAGE`.
+const PREVIOUS_SQL_SERVER_IMAGES: [&str; 1] = [
+    "mcr.microsoft.com/mssql/server:2022-CU28-ubuntu-22.04@sha256:4525e3efac9f3e241cb003bb2ff2a82818b502f37e12049d788b1a9fa7e13b7f",
+];
 pub const TERMS_URL: &str = "https://www.microsoft.com/en-us/Useterms/Retail/SQLServer2022/SQLServer2022DeveloperExpressEvaluation/Useterms_Retail_SQLServer2022_SQLServer2022DeveloperExpressEvaluation_English.htm";
 /// The image download, for the confirmation.
 pub const APPROXIMATE_DOWNLOAD: &str = "cerca de 500 MB";
@@ -501,7 +507,18 @@ fn parse_state(text: &str, id: &str, kind: ContainerKind) -> ContainerState {
 /// form (`postgres:19.0-trixie` for `docker.io/library/postgres:19.0-trixie`). A prefix, another
 /// tag or another digest is not the app's.
 fn is_pinned_image(image: &str, kind: ContainerKind) -> bool {
-    let pinned = kind.image();
+    let previous: &[&str] = if kind == ContainerKind::SqlServer {
+        &PREVIOUS_SQL_SERVER_IMAGES
+    } else {
+        &[]
+    };
+    std::iter::once(kind.image())
+        .chain(previous.iter().copied())
+        .any(|pinned| names_pinned(image, pinned))
+}
+
+/// Whether `image` names exactly `pinned`, as described in `is_pinned_image`.
+fn names_pinned(image: &str, pinned: &str) -> bool {
     let Some((reference, digest)) = pinned.split_once('@') else {
         return false;
     };
@@ -1124,6 +1141,14 @@ mod tests {
     fn the_image_is_pinned_with_its_edition_and_terms() {
         assert!(IMAGE.contains("2022-CU28"));
         assert!(IMAGE.contains("@sha256:"));
+        // A container made from the image an earlier version pinned stays the app's.
+        let previous = PREVIOUS_SQL_SERVER_IMAGES[0];
+        assert!(is_pinned_image(previous, ContainerKind::SqlServer));
+        assert!(is_pinned_image(
+            previous.split('@').next().unwrap(),
+            ContainerKind::SqlServer
+        ));
+        assert!(!is_pinned_image(previous, ContainerKind::PostgreSql));
         assert!(VERSION_LABEL.contains("2022") && VERSION_LABEL.contains("Developer"));
         assert!(TERMS_URL.contains("SQLServer2022") && TERMS_URL.contains("Developer"));
     }
