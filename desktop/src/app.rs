@@ -514,6 +514,8 @@ enum ProjectCardAction {
     DatabaseFix(PathBuf, database_ui::DatabaseFix),
     /// "Parar o banco de dados", in "Detalhes técnicos".
     StopDatabase(PathBuf),
+    /// "Cancelar o preparo" of the project's database (T056).
+    CancelDatabasePreparation(PathBuf),
     /// "Alterar dados de conexão" (T040).
     EditConnection(PathBuf),
     /// "Desfazer a alteração" of the access data (T040).

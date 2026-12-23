@@ -338,6 +338,8 @@ pub enum PackageError {
     /// The zip could not be read or has an unsafe or unexpected entry.
     Archive(String),
     Io(String),
+    /// The person cancelled the preparation; the partial file was deleted (T056).
+    Cancelled,
 }
 
 impl std::fmt::Display for PackageError {
@@ -350,6 +352,7 @@ impl std::fmt::Display for PackageError {
             ),
             Self::Archive(detail) => write!(formatter, "o pacote não pôde ser extraído: {detail}"),
             Self::Io(detail) => write!(formatter, "{detail}"),
+            Self::Cancelled => write!(formatter, "o download foi cancelado"),
         }
     }
 }
@@ -392,7 +395,18 @@ impl DatabasePackage {
     pub fn download(
         &self,
         base: &Path,
+        progress: impl FnMut(u64, u64),
+    ) -> Result<PathBuf, PackageError> {
+        self.download_cancellable(base, progress, || false)
+    }
+
+    /// [`Self::download`], checking `cancelled` before each block. A cancelled download
+    /// deletes its partial file and returns [`PackageError::Cancelled`] (T056).
+    pub fn download_cancellable(
+        &self,
+        base: &Path,
         mut progress: impl FnMut(u64, u64),
+        cancelled: impl Fn() -> bool,
     ) -> Result<PathBuf, PackageError> {
         let target = self.download_path(base);
         if target.is_file() && sha256_of(&target)?.eq_ignore_ascii_case(&self.sha256) {
@@ -404,6 +418,11 @@ impl DatabasePackage {
         if let Some(folder) = partial.parent() {
             fs::create_dir_all(folder)
                 .map_err(io_error("não foi possível criar a pasta de downloads"))?;
+        }
+        // Asked before the connection: the partial file of an earlier attempt goes too.
+        if cancelled() {
+            let _ = fs::remove_file(&partial);
+            return Err(PackageError::Cancelled);
         }
         let already = fs::metadata(&partial).map(|meta| meta.len()).unwrap_or(0);
         let already = if already >= self.size_bytes {
@@ -444,6 +463,11 @@ impl DatabasePackage {
         let mut body = response.into_body().into_reader();
         let mut buffer = vec![0_u8; 256 * 1024];
         loop {
+            if cancelled() {
+                drop(file);
+                let _ = fs::remove_file(&partial);
+                return Err(PackageError::Cancelled);
+            }
             let read = body
                 .read(&mut buffer)
                 .map_err(|error| PackageError::Network(error.to_string()))?;
@@ -1142,6 +1166,23 @@ mod tests {
             Err(PackageError::Archive(_))
         ));
         assert!(!package.is_prepared(&base));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_cancelled_download_deletes_its_partial_file_without_network() {
+        let base = temp_dir("cancel");
+        let package = package_for(b"conteudo");
+        fs::create_dir_all(base.join("downloads")).unwrap();
+        let partial = base.join("downloads/teste.zip.part");
+        fs::write(&partial, b"cont").unwrap();
+        // The address does not exist: a request would fail as Network, not Cancelled.
+        assert!(matches!(
+            package.download_cancellable(&base, |_, _| {}, || true),
+            Err(PackageError::Cancelled)
+        ));
+        assert!(!partial.exists());
+        assert!(!base.join("downloads/teste.zip").exists());
         let _ = fs::remove_dir_all(&base);
     }
 

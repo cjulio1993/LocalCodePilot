@@ -189,23 +189,7 @@ impl LocalCodePilot {
                             .min(root_ui_width - 48.0 - 28.0)
                             .max(160.0);
                         ui.set_max_width(width);
-                        ui.horizontal_top(|ui| {
-                            ui.label(
-                                RichText::new(CIRCLE)
-                                    .color(theme::SUCCESS.gamma_multiply(opacity))
-                                    .size(8.0),
-                            );
-                            let label = ui.add(
-                                egui::Label::new(
-                                    RichText::new(message)
-                                        .color(theme::TEXT.gamma_multiply(opacity))
-                                        .size(11.0),
-                                )
-                                .wrap(),
-                            );
-                            // Screen readers announce each new notification (T027 CA-11).
-                            notice::mark_live(ui, label.id);
-                        });
+                        notification_line(ui, &message, opacity);
                     });
             });
     }
@@ -734,6 +718,87 @@ impl LocalCodePilot {
                     });
                 ui.add_space(6.0);
             }
+        }
+    }
+}
+
+/// The words of a notification. Screen readers announce each new one (T027 CA-11), such as
+/// "Cancelando o preparo…" and its result (T056, CA-7).
+fn notification_line(ui: &mut egui::Ui, message: &str, opacity: f32) {
+    ui.horizontal_top(|ui| {
+        ui.label(
+            RichText::new(CIRCLE)
+                .color(theme::SUCCESS.gamma_multiply(opacity))
+                .size(8.0),
+        );
+        let label = ui.add(
+            egui::Label::new(
+                RichText::new(message)
+                    .color(theme::TEXT.gamma_multiply(opacity))
+                    .size(11.0),
+            )
+            .wrap(),
+        );
+        notice::mark_live(ui, label.id);
+    });
+}
+
+#[cfg(test)]
+mod notification_tests {
+    use super::*;
+
+    /// The texts of the polite live regions after two frames.
+    fn live_texts(message: &str) -> Vec<String> {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut live = vec![];
+        for _ in 0..2 {
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                notification_line(ui, message, 1.0);
+            });
+            output.textures_delta.clear();
+            if let Some(update) = output.platform_output.accesskit_update {
+                let nodes = update
+                    .nodes
+                    .iter()
+                    .cloned()
+                    .collect::<std::collections::HashMap<_, _>>();
+                let text = |node: &egui::accesskit::Node| {
+                    node.label()
+                        .or(node.value())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| {
+                            node.children()
+                                .iter()
+                                .filter_map(|child| nodes.get(child))
+                                .filter_map(|child| child.value().or(child.label()))
+                                .collect::<String>()
+                        })
+                };
+                live = update
+                    .nodes
+                    .iter()
+                    .filter(|(_, node)| node.live() == Some(egui::accesskit::Live::Polite))
+                    .map(|(_, node)| text(node))
+                    .collect();
+            }
+        }
+        live
+    }
+
+    #[test]
+    fn the_cancellation_and_its_result_are_announced() {
+        // T056, CA-7: each notification is a polite live region with its words.
+        for message in [
+            super::database_ui::CANCELLING,
+            super::database_ui::PREPARATION_CANCELLED,
+            super::database_ui::CANCEL_INCOMPLETE,
+        ] {
+            let live = live_texts(message);
+            assert!(
+                live.iter().any(|text| text == message),
+                "{message}: {live:?}"
+            );
         }
     }
 }

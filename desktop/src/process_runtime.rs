@@ -188,6 +188,9 @@ impl LocalCodePilot {
             return;
         }
         let project_path = self.managed.processes[index].project_path.clone();
+        if self.blocked_by_cancelled_preparation(&project_path) {
+            return;
+        }
         let pending = self.unconfirmed_commands(&[id.to_owned()]);
         if self.ask_before_running(
             &project_path,
@@ -398,7 +401,27 @@ impl LocalCodePilot {
         self.record_usage(crate::telemetry::Event::ProjectStopped);
     }
 
+    /// A cancelled preparation that left something of its own running: nothing of the project
+    /// starts on top of it, neither the project nor one of its processes (T056, CA-6).
+    fn blocked_by_cancelled_preparation(&mut self, project_path: &Path) -> bool {
+        let Some(failure) = self
+            .database
+            .failures
+            .get(project_path)
+            .filter(|failure| failure.blocks_start)
+        else {
+            return false;
+        };
+        let reason = failure.reason.clone();
+        self.notify(reason);
+        true
+    }
+
     pub(super) fn start_project(&mut self, project_path: &Path) {
+        if self.blocked_by_cancelled_preparation(project_path) {
+            return;
+        }
+        self.database.cancelled.remove(project_path);
         if self.projects.iter().any(|project| {
             project.path == project_path
                 && project.technologies.contains(&TechnologyKind::WordPress)

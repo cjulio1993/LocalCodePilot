@@ -109,6 +109,10 @@ pub(super) enum PrimaryAction {
     Details,
     /// Something is in progress; no button.
     Wait,
+    /// The database is being prepared: "Cancelar o preparo", disabled once asked (T056).
+    CancelDatabasePreparation {
+        cancelling: bool,
+    },
 }
 
 impl PrimaryAction {
@@ -124,6 +128,7 @@ impl PrimaryAction {
             Self::DefineCommand => "Definir comando de início".into(),
             Self::DatabaseFix(fix) => fix.label().into(),
             Self::Details => "Detalhes".into(),
+            Self::CancelDatabasePreparation { .. } => CANCEL_PREPARATION.into(),
             Self::Wait => return None,
         })
     }
@@ -262,6 +267,8 @@ pub(super) struct ProjectFacts<'a> {
     pub languages: &'a [RuntimeKind],
     /// The project's database is being prepared or started: the step to show.
     pub database_step: Option<String>,
+    /// `Some(cancelling)` while that preparation can be cancelled (T056).
+    pub database_cancel: Option<bool>,
     /// The last start stopped at the project's database, why, and the fix it allows.
     pub database_failure: Option<&'a database_ui::DatabaseFailure>,
     /// Shown with "Rodando" after "Criar banco novo".
@@ -546,7 +553,11 @@ fn decide(facts: &ProjectFacts<'_>) -> ProjectSummary {
             DiagnosticRule::DatabasePreparing,
             ProjectState::Starting,
             Some(step.clone()),
-            PrimaryAction::Wait,
+            facts
+                .database_cancel
+                .map_or(PrimaryAction::Wait, |cancelling| {
+                    PrimaryAction::CancelDatabasePreparation { cancelling }
+                }),
         );
     }
     if facts.building {
@@ -1072,7 +1083,7 @@ impl LocalCodePilot {
                 .jobs
                 .get(&project.path)
                 .filter(|job| job.visible)
-                .map(|job| job.step.text(job.engine))
+                .map(|job| job.shown_step())
                 .or_else(|| self.migrations.step(&project.path))
                 // The migrations wait for a confirmation: the start goes on, it is not stopped
                 // (T052, CA-1).
@@ -1081,6 +1092,11 @@ impl LocalCodePilot {
                         .awaiting(&project.path)
                         .then(|| migration_ui::AWAITING.to_owned())
                 }),
+            database_cancel: self
+                .database
+                .jobs
+                .get(&project.path)
+                .and_then(|job| job.cancel_state()),
             database_failure: self.database.failures.get(&project.path),
             database_note: self.database.notes.get(&project.path).map(String::as_str),
             migration_failed: self.migrations.failed.contains(&project.path),
@@ -1090,6 +1106,16 @@ impl LocalCodePilot {
             && self.migrations.cancelled.contains(&project.path)
         {
             summary.reason = Some(migration_ui::CANCELLED.to_owned());
+        }
+        // After "Cancelar o preparo", until the next start (T056, CA-5).
+        if summary.state == ProjectState::Stopped
+            && matches!(
+                summary.primary,
+                PrimaryAction::Start | PrimaryAction::StartWithContainers
+            )
+            && self.database.cancelled.contains(&project.path)
+        {
+            summary.reason = Some(database_ui::PREPARATION_CANCELLED.to_owned());
         }
         // A Compose protection that blocks the start is the reason; no Iniciar is offered
         // until it is solved (T038, CA-5 and CA-6).
@@ -1232,6 +1258,9 @@ impl LocalCodePilot {
             }
             ProjectCardAction::DatabaseFix(path, fix) => self.ask_database_fix(&path, fix),
             ProjectCardAction::StopDatabase(path) => self.stop_project_database(&path),
+            ProjectCardAction::CancelDatabasePreparation(path) => {
+                self.cancel_database_preparation(&path);
+            }
             ProjectCardAction::EditConnection(path) => self.open_connection_form(&path),
             ProjectCardAction::UndoConnection(path) => self.undo_connection_change(&path),
             ProjectCardAction::TestRemoteDatabase(path) => self.test_remote_database(&path),
@@ -1497,6 +1526,9 @@ fn primary_to_card_action(project: &Project, summary: &ProjectSummary) -> Projec
         PrimaryAction::InstallDependencies => ProjectCardAction::InstallDependencies(path),
         PrimaryAction::DefineCommand => ProjectCardAction::DefineCommand(path),
         PrimaryAction::DatabaseFix(fix) => ProjectCardAction::DatabaseFix(path, *fix),
+        PrimaryAction::CancelDatabasePreparation { .. } => {
+            ProjectCardAction::CancelDatabasePreparation(path)
+        }
         PrimaryAction::Details | PrimaryAction::Wait => ProjectCardAction::OpenProject(path),
     }
 }
@@ -1609,6 +1641,9 @@ fn primary_button(
     of: Option<&str>,
 ) -> bool {
     let action = &summary.primary;
+    if let PrimaryAction::CancelDatabasePreparation { cancelling } = action {
+        return cancel_preparation_button(ui, summary, *cancelling, of);
+    }
     let Some(label) = action.label() else {
         starting_spinner(ui, summary);
         return false;
@@ -1621,6 +1656,28 @@ fn primary_button(
         ),
         egui::Role::Button,
         &spoken(&label, of),
+    )
+    .clicked()
+}
+
+pub(super) const CANCEL_PREPARATION: &str = "Cancelar o preparo";
+
+/// "Cancelar o preparo", a secondary button: the cancellation stops the start, it is not the
+/// way forward. Disabled once asked (T056, CA-2). The page shows the step's spinner before
+/// it; the list, where the state column already shows the step, leaves room for "Detalhes".
+fn cancel_preparation_button(
+    ui: &mut egui::Ui,
+    summary: &ProjectSummary,
+    cancelling: bool,
+    of: Option<&str>,
+) -> bool {
+    if of.is_none() {
+        starting_spinner(ui, summary);
+    }
+    announced(
+        ui.add_enabled(!cancelling, egui::Button::new(CANCEL_PREPARATION)),
+        egui::Role::Button,
+        &spoken(CANCEL_PREPARATION, of),
     )
     .clicked()
 }
@@ -1696,7 +1753,13 @@ fn row_actions_width(ui: &egui::Ui, summary: &ProjectSummary) -> f32 {
     let main = match summary.state {
         ProjectState::Running => Some(stop_label(summary)),
         ProjectState::Starting if summary.stoppable => Some(stop_label(summary)),
-        ProjectState::Starting => None,
+        // "Cancelar o preparo" in place of the spinner (T056).
+        ProjectState::Starting => summary.primary.label().filter(|_| {
+            matches!(
+                summary.primary,
+                PrimaryAction::CancelDatabasePreparation { .. }
+            )
+        }),
         ProjectState::Stopped | ProjectState::Problem => summary
             .primary
             .label()
@@ -1884,6 +1947,12 @@ fn actions_cell(
                 if summary.stoppable {
                     if stop_button(ui, summary, Some(&project.name)) {
                         *action = Some(stop_action(project, summary));
+                    }
+                } else if let PrimaryAction::CancelDatabasePreparation { cancelling } =
+                    summary.primary
+                {
+                    if cancel_preparation_button(ui, summary, cancelling, Some(&project.name)) {
+                        *action = Some(primary_to_card_action(project, summary));
                     }
                 } else {
                     starting_spinner(ui, summary);
@@ -2381,6 +2450,7 @@ mod tests {
             container_url: None,
             languages: &[],
             database_step: None,
+            database_cancel: None,
             database_failure: None,
             database_note: None,
             migration_failed: false,
@@ -3007,6 +3077,85 @@ mod tests {
             Some("A instalação das dependências falhou")
         );
         assert_eq!(summary.primary, PrimaryAction::ViewInstallLogs);
+    }
+
+    #[test]
+    fn a_database_preparation_offers_its_cancellation() {
+        // T056, CA-1 and CA-2: the button during the preparation, disabled once asked.
+        let environment = ready();
+        let mut preparing = facts(&environment);
+        preparing.database_step = Some("Baixando PostgreSQL: 40% (100 de 250 MB)".into());
+        preparing.database_cancel = Some(false);
+        let summary = summarize_project(&preparing);
+        assert_eq!(summary.state, ProjectState::Starting);
+        assert_eq!(
+            summary.primary,
+            PrimaryAction::CancelDatabasePreparation { cancelling: false }
+        );
+        assert_eq!(
+            summary.primary.label().as_deref(),
+            Some("Cancelar o preparo")
+        );
+        preparing.database_step = Some(database_ui::CANCELLING.into());
+        preparing.database_cancel = Some(true);
+        let summary = summarize_project(&preparing);
+        assert_eq!(summary.state, ProjectState::Starting);
+        assert_eq!(summary.reason.as_deref(), Some("Cancelando o preparo…"));
+        assert_eq!(
+            summary.primary,
+            PrimaryAction::CancelDatabasePreparation { cancelling: true }
+        );
+        // A step without a cancellation (the migrations) keeps no button.
+        preparing.database_cancel = None;
+        assert_eq!(summarize_project(&preparing).primary, PrimaryAction::Wait);
+    }
+
+    #[test]
+    fn the_list_leaves_room_for_the_cancel_button_and_details() {
+        // T056: "Cancelar o preparo" and "Detalhes" fit the action column, never cut.
+        let environment = ready();
+        let mut preparing = facts(&environment);
+        preparing.database_step = Some("Baixando PostgreSQL...".into());
+        let spinner = summarize_project(&preparing);
+        preparing.database_cancel = Some(false);
+        let cancel = summarize_project(&preparing);
+        let ctx = egui::Context::default();
+        let mut widths = (0.0, 0.0, 0.0);
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            widths = (
+                row_actions_width(ui, &spinner),
+                row_actions_width(ui, &cancel),
+                super::super::button_width(ui, CANCEL_PREPARATION)
+                    + super::super::button_width(ui, "Detalhes"),
+            );
+        });
+        output.textures_delta.clear();
+        assert!(widths.1 >= widths.2, "{widths:?}");
+        assert!(widths.1 > widths.0, "{widths:?}");
+    }
+
+    #[test]
+    fn an_incomplete_cancellation_offers_no_start() {
+        // T056, CA-6: "Com problema", the details first, no Iniciar or Tentar de novo.
+        let environment = ready();
+        let failure = database_ui::DatabaseFailure {
+            reason: database_ui::CANCEL_INCOMPLETE.into(),
+            fix: None,
+            detail_fix: None,
+            retry: false,
+            details: vec!["O servidor PostgreSQL iniciado nesta tentativa continua rodando".into()],
+            blocks_start: true,
+        };
+        let mut left = facts(&environment);
+        left.database_failure = Some(&failure);
+        let summary = summarize_project(&left);
+        assert_eq!(summary.state, ProjectState::Problem);
+        assert_eq!(
+            summary.reason.as_deref(),
+            Some(database_ui::CANCEL_INCOMPLETE)
+        );
+        assert_eq!(summary.primary, PrimaryAction::Details);
+        assert!(!can_retry(&summary));
     }
 
     #[test]
