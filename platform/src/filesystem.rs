@@ -51,6 +51,9 @@ pub struct FilesystemProjectSource {
     /// Folders the person added where the search also goes into the subfolders when the
     /// folder is a project itself ("Procurar também nas subpastas", T057), compared by key.
     deep: Vec<PathBuf>,
+    /// Folders whose reading fails on purpose, to test a search that meets a broken folder.
+    #[cfg(test)]
+    failing: Vec<PathBuf>,
 }
 
 impl FilesystemProjectSource {
@@ -63,6 +66,8 @@ impl FilesystemProjectSource {
             excluded: comparable_all(installation_directories()),
             max_depth: 8,
             deep: Vec::new(),
+            #[cfg(test)]
+            failing: Vec::new(),
         }
     }
 
@@ -205,11 +210,13 @@ impl ProjectSource for FilesystemProjectSource {
 
 /// What a search found: the project folders, and the folders the person added where the
 /// search stopped because the folder is a project itself while its subfolders hold others
-/// (T057).
+/// (T057), and the folders it could not read (#234), so a partial list never passes for a
+/// whole one.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Scan {
     pub projects: Vec<PathBuf>,
     pub stopped: Vec<PathBuf>,
+    pub unreadable: Vec<PathBuf>,
 }
 
 /// How a folder says it is a project.
@@ -249,8 +256,15 @@ impl FilesystemProjectSource {
             if !visited.insert(canonical.clone()) || !path.is_dir() {
                 continue;
             }
-            let Some(folder) = self.read_folder(&path, depth)? else {
-                continue;
+            // One folder that cannot be read (a drive gone mid-search, a network error) never
+            // costs the projects of the others: it is set aside and named.
+            let folder = match self.read_folder(&path, depth) {
+                Ok(Some(folder)) => folder,
+                Ok(None) => continue,
+                Err(_) => {
+                    scan.unreadable.push(path);
+                    continue;
+                }
             };
             let below =
                 |children: Vec<PathBuf>| children.into_iter().map(|child| (child, depth + 1));
@@ -276,6 +290,24 @@ impl FilesystemProjectSource {
         Ok(scan)
     }
 
+    fn open_folder(&self, path: &Path) -> io::Result<fs::ReadDir> {
+        #[cfg(test)]
+        if self.failing.iter().any(|failing| failing == path) {
+            return Err(io::Error::other("unreadable for a test"));
+        }
+        // Debug builds only: a read error on demand, to see the app handle one. The folders
+        // come as in PATH. Release builds have no such code.
+        #[cfg(debug_assertions)]
+        if let Some(list) = std::env::var_os("LCP_TESTE_PASTAS_ILEGIVEIS")
+            && let Ok(path) = path.canonicalize()
+            && std::env::split_paths(&list)
+                .any(|failing| failing.canonicalize().is_ok_and(|failing| failing == path))
+        {
+            return Err(io::Error::other("LCP_TESTE_PASTAS_ILEGIVEIS"));
+        }
+        fs::read_dir(path)
+    }
+
     /// Whether a project waits in these subfolders of a folder the person added, under the
     /// same limits as the search. A folder that cannot be read counts as none.
     fn any_project_below(&self, children: &[PathBuf]) -> bool {
@@ -297,10 +329,10 @@ impl FilesystemProjectSource {
         false
     }
 
-    /// Reads one folder. `None`: the search skips it (no permission, or ignored by a
-    /// `.localcodepilot-ignore` file).
+    /// Reads one folder. `None`: the search skips it without a word (no permission, as with
+    /// the protected folders of the system, or ignored by a `.localcodepilot-ignore` file).
     fn read_folder(&self, path: &Path, depth: usize) -> io::Result<Option<Folder>> {
-        let entries = match fs::read_dir(path) {
+        let entries = match self.open_folder(path) {
             Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::PermissionDenied => return Ok(None),
             Err(error) => return Err(error),
@@ -607,6 +639,59 @@ mod tests {
         assert_eq!(source.unavailable(), std::slice::from_ref(&away));
         assert_eq!(source.roots(), std::slice::from_ref(&root));
         assert!(source.scan().unwrap().projects.contains(&shop));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn one_unreadable_folder_never_costs_the_projects_of_the_others() {
+        // #234, problem 7 (T060, CA-1 and CA-2): a read error used to end the whole search.
+        let (root, shop, _) = folder_with_two_projects("unreadable");
+        let photos = root.join("fotos");
+        fs::create_dir_all(&photos).unwrap();
+        let mut source = FilesystemProjectSource::new(vec![root.clone()]);
+        source.failing = vec![root.join("api"), photos.clone()];
+
+        let mut scan = source.scan().unwrap();
+
+        assert_eq!(scan.projects, vec![shop]);
+        scan.unreadable.sort();
+        let mut expected = vec![root.join("api"), photos];
+        expected.sort();
+        assert_eq!(scan.unreadable, expected);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn an_unreadable_added_folder_is_named_and_the_others_still_searched() {
+        let (root, shop, _) = folder_with_two_projects("unreadable-root");
+        let other = scratch("unreadable-other");
+        let mut source = FilesystemProjectSource::new(vec![other.clone(), root.clone()]);
+        source.failing = vec![other.clone()];
+
+        let scan = source.scan().unwrap();
+
+        assert!(scan.projects.contains(&shop), "{scan:?}");
+        assert_eq!(scan.unreadable, vec![other.clone()]);
+        fs::remove_dir_all(root).unwrap();
+        fs::remove_dir_all(other).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_without_permission_is_skipped_without_a_word() {
+        // T060, CA-5: the protected folders of the system would make a notice every time.
+        use std::os::unix::fs::PermissionsExt;
+        let (root, shop, _) = folder_with_two_projects("no-permission");
+        let locked = root.join("api");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+
+        let scan = FilesystemProjectSource::new(vec![root.clone()])
+            .scan()
+            .unwrap();
+
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(scan.projects.contains(&shop), "{scan:?}");
+        assert!(scan.unreadable.is_empty(), "{scan:?}");
         fs::remove_dir_all(root).unwrap();
     }
 

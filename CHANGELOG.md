@@ -30,6 +30,8 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ### Corrigido
 
+- Uma pasta que não pode ser lida não interrompe mais a busca inteira (#234): a busca continua nas outras pastas e **Projetos** avisa "Não foi possível examinar {n} pastas. A lista de projetos pode estar incompleta.", com os caminhos em **Detalhes**. Pastas sem permissão (como as protegidas do sistema) continuam ignoradas sem aviso.
+
 - Num sistema sem IPv6, as portas livres não aparecem mais como ocupadas (#234): antes, os projetos com porta conhecida não iniciavam e mostravam "Outro programa está usando a porta". Agora a verificação usa só o endereço IPv4 quando o IPv6 não existe.
 
 - Uma pasta de busca desconectada (HD externo, pasta de rede) não some mais da configuração (#234): ela continua na lista, marcada como **Indisponível**, com "Esta pasta não está acessível agora. Reconecte o dispositivo ou a rede e selecione Atualizar."; a busca examina só as pastas acessíveis, e adicionar ou remover outra pasta não a apaga. Só **Remover** (ou **Restaurar pastas padrão**) a tira da lista. O link passa a se chamar **Ver {n} pastas de busca**.
