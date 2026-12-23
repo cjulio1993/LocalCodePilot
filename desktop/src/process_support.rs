@@ -3,7 +3,12 @@
 
 use super::*;
 
-pub(super) fn process_error_suggestion(logs: &[String]) -> Option<String> {
+/// What to do after a process failed, read from its logs. `changes_port`: the app can start
+/// this command on another port (a known server with a port option, `PortOverride`); without
+/// it, trying again only repeats a port already in use (#234).
+pub(super) const PORT_IN_USE_FIXED: &str = "A porta está em uso. O LocalCodePilot não consegue trocar a porta deste comando. Pare o programa que ocupa a porta ou altere a porta usada pelo projeto, por exemplo na variável PORT, se ele a utilizar, ou no comando de início. Depois, tente de novo.";
+
+pub(super) fn process_error_suggestion(logs: &[String], changes_port: bool) -> Option<String> {
     if logs.is_empty() {
         return None;
     }
@@ -18,7 +23,11 @@ pub(super) fn process_error_suggestion(logs: &[String]) -> Option<String> {
         || details.contains("address already in use")
         || details.contains("endereço já está em uso")
     {
-        "Outra aplicação ocupou a porta durante a inicialização. Tente novamente para o LocalCodePilot selecionar uma nova porta."
+        if changes_port {
+            "Outra aplicação ocupou a porta durante a inicialização. Tente novamente para o LocalCodePilot selecionar uma nova porta."
+        } else {
+            PORT_IN_USE_FIXED
+        }
     } else if details.contains("cannot find module")
         || details.contains("module not found")
         || details.contains("failed to resolve import")

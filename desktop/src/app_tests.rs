@@ -792,18 +792,37 @@ fn creates_initials_from_the_computer_username() {
 #[test]
 fn suggests_corrections_from_process_logs() {
     assert!(
-        process_error_suggestion(&["Error: Cannot find module 'vite'".into()])
+        process_error_suggestion(&["Error: Cannot find module 'vite'".into()], false)
             .unwrap()
             .contains("dependência")
     );
     assert!(
-        process_error_suggestion(&[
-            "[LocalCodePilot] Falha: a porta 5173 deixou de responder por 6 segundos.".into()
-        ])
+        process_error_suggestion(
+            &["[LocalCodePilot] Falha: a porta 5173 deixou de responder por 6 segundos.".into()],
+            false
+        )
         .unwrap()
         .contains("parou de escutar")
     );
-    assert!(process_error_suggestion(&[]).is_none());
+    assert!(process_error_suggestion(&[], false).is_none());
+}
+
+#[test]
+fn only_a_command_the_app_can_move_is_told_to_try_again_on_a_port_in_use() {
+    // #234, problem 3 (T062): the same log, two commands.
+    let logs = ["Error: listen EADDRINUSE: address already in use :::3000".to_owned()];
+    assert_eq!(
+        process_error_suggestion(&logs, true).as_deref(),
+        Some(
+            "Outra aplicação ocupou a porta durante a inicialização. Tente novamente para o LocalCodePilot selecionar uma nova porta."
+        )
+    );
+    assert_eq!(
+        process_error_suggestion(&logs, false).as_deref(),
+        Some(
+            "A porta está em uso. O LocalCodePilot não consegue trocar a porta deste comando. Pare o programa que ocupa a porta ou altere a porta usada pelo projeto, por exemplo na variável PORT, se ele a utilizar, ou no comando de início. Depois, tente de novo."
+        )
+    );
 }
 
 #[test]
