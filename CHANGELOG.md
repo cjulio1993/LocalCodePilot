@@ -12,6 +12,7 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ### Adicionado
 
+- Bancos configurados por `DATABASE_URL` (Prisma, Symfony, Rails, Django com dj-database-url) e pelos nomes de bibliotecas Node (`DB_CLIENT`/`DB_DIALECT`/`DB_TYPE`, `DB_NAME`, `DB_USER`, `DB_PASS`) passam a ser reconhecidos e testados como os do Laravel; `DB_CONNECTION` continua tendo prioridade. Uma URL com opções que mudam o login (como `sslmode`) não é testada e não impede o início: o cartão diz **Conexão não verificada** e quais opções ficaram de fora. O app não altera um `.env` lido por `DATABASE_URL` ou por nomes de Node, e **Usar outra porta** deixa de ser oferecido para `wp-config.php`, onde uma linha `DB_PORT` não teria efeito.
 - Base da telemetria opcional (fase 1): consentimento, identificador aleatório de instalação, cinco eventos sem dados de projeto e envio em lotes com limites. **Nas versões publicadas ela fica oculta e inativa:** o executável não tem destino de coleta, a opção não aparece e nada é coletado nem enviado. Detalhes em `docs/DETALHES-TECNICOS.md`.
 - Telemetria opcional (fase 2, ainda oculta nas versões publicadas): cada lote leva só o SHA-256 do segredo da instalação, e **Excluir dados enviados**, com confirmação, pede ao serviço de coleta a exclusão dos dados desta instalação, avisando o sucesso só depois da confirmação do serviço.
 

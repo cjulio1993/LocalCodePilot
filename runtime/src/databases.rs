@@ -36,13 +36,15 @@ impl DatabaseEngine {
         }
     }
 
+    /// The engine a connection name means: Laravel's `DB_CONNECTION` and the client names of
+    /// Node libraries (Knex `pg`/`mysql2`, TypeORM `better-sqlite3`…).
     fn from_connection(value: &str) -> Option<Self> {
         match value.to_ascii_lowercase().as_str() {
-            "pgsql" | "postgres" | "postgresql" => Some(Self::PostgreSql),
-            "mysql" => Some(Self::MySql),
+            "pgsql" | "postgres" | "postgresql" | "pg" => Some(Self::PostgreSql),
+            "mysql" | "mysql2" => Some(Self::MySql),
             "mariadb" => Some(Self::MariaDb),
             "sqlsrv" | "mssql" => Some(Self::SqlServer),
-            "sqlite" => Some(Self::Sqlite),
+            "sqlite" | "sqlite3" | "better-sqlite3" => Some(Self::Sqlite),
             _ => None,
         }
     }
@@ -335,8 +337,13 @@ fn parse_wordpress_config(path: &Path, contents: &str) -> Option<DatabaseRequire
     })
 }
 
+/// The engine, host and port of a `.env`. Precedence (T053): Laravel's `DB_CONNECTION` first,
+/// then `DATABASE_URL`, then the engine names of Node libraries (`DB_CLIENT`, `DB_DIALECT`,
+/// `DB_TYPE`) with `DB_HOST`/`DB_PORT`.
 fn parse_dotenv(path: &Path, contents: &str) -> Option<DatabaseRequirement> {
     let mut engine = None;
+    let mut engine_alias = None;
+    let mut database_url = None;
     let mut host = None;
     let mut port = None;
     let mut port_was_set = false;
@@ -347,6 +354,10 @@ fn parse_dotenv(path: &Path, contents: &str) -> Option<DatabaseRequirement> {
         let value = raw.trim().trim_matches(['\'', '"']);
         match key {
             "DB_CONNECTION" => engine = DatabaseEngine::from_connection(value),
+            "DB_CLIENT" | "DB_DIALECT" | "DB_TYPE" => {
+                engine_alias = engine_alias.or_else(|| DatabaseEngine::from_connection(value));
+            }
+            "DATABASE_URL" => database_url = Some(value.to_owned()),
             "DB_HOST"
                 if !value.is_empty() && !value.chars().any(|ch| matches!(ch, '$' | '{' | '}')) =>
             {
@@ -359,7 +370,28 @@ fn parse_dotenv(path: &Path, contents: &str) -> Option<DatabaseRequirement> {
             _ => {}
         }
     }
-    let engine = engine?;
+    if engine.is_none()
+        && let Some(text) = &database_url
+        && let Some(url) = crate::database_url::parse(text)
+    {
+        // SQLite by URL (Prisma `file:./dev.db`, relative to the schema): the project's ORM
+        // creates and finds the file; the app's SQLite preparation reads `DB_DATABASE` only.
+        let engine = url
+            .engine
+            .filter(|engine| *engine != DatabaseEngine::Sqlite)?;
+        // A URL built from variables (`postgres://${DB_USER}@${DB_HOST}/app`) names its
+        // engine, but not an address the app can trust.
+        let literal = !text.contains('$');
+        return Some(DatabaseRequirement {
+            source: path.to_path_buf(),
+            engine,
+            host: url.host.filter(|_| literal),
+            port: url.port.filter(|_| literal),
+            compose_service: None,
+        });
+    }
+    // Node names cover servers only, for the same reason as SQLite by URL.
+    let engine = engine.or(engine_alias.filter(|engine| *engine != DatabaseEngine::Sqlite))?;
     Some(DatabaseRequirement {
         source: path.to_path_buf(),
         engine,
@@ -424,6 +456,56 @@ mod tests {
         assert_eq!(found[0].port, None);
         assert_eq!(probe_local_tcp(&found[0]), None);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn database_url_and_node_names_are_detected_with_laravel_first() {
+        let path = Path::new("/projeto/.env");
+        // Prisma / Node: only DATABASE_URL.
+        let found = parse_dotenv(
+            path,
+            "DATABASE_URL=\"postgresql://app:MARCA-SENHA-8@localhost:5433/loja?schema=public\"\n",
+        )
+        .unwrap();
+        assert_eq!(found.engine, DatabaseEngine::PostgreSql);
+        assert_eq!(found.host.as_deref(), Some("localhost"));
+        assert_eq!(found.port, Some(5433));
+        assert!(!format!("{found:?}").contains("MARCA-SENHA-8"));
+        // Symfony: mysql URL with the server version option.
+        let found = parse_dotenv(
+            path,
+            "DATABASE_URL=\"mysql://app:x@127.0.0.1:3306/app?serverVersion=8.0.32&charset=utf8mb4\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            (found.engine, found.port),
+            (DatabaseEngine::MySql, Some(3306))
+        );
+        // DB_CONNECTION wins over DATABASE_URL.
+        let found = parse_dotenv(
+            path,
+            "DB_CONNECTION=mysql\nDB_HOST=127.0.0.1\nDATABASE_URL=postgres://u@remote.example/db\n",
+        )
+        .unwrap();
+        assert_eq!(found.engine, DatabaseEngine::MySql);
+        assert_eq!(found.port, Some(3306));
+        // Knex / Sequelize / TypeORM names with DB_HOST and DB_PORT.
+        for key in ["DB_CLIENT=pg", "DB_DIALECT=postgres", "DB_TYPE=postgres"] {
+            let found =
+                parse_dotenv(path, &format!("{key}\nDB_HOST=localhost\nDB_PORT=5434\n")).unwrap();
+            assert_eq!(found.engine, DatabaseEngine::PostgreSql, "{key}");
+            assert_eq!(found.port, Some(5434), "{key}");
+        }
+        // A URL written with variables names its engine but no address.
+        let found =
+            parse_dotenv(path, "DATABASE_URL=postgres://${DB_USER}@${DB_HOST}/app\n").unwrap();
+        assert_eq!(found.engine, DatabaseEngine::PostgreSql);
+        assert_eq!((found.host, found.port), (None, None));
+        // SQLite by URL or by a Node name is left to the project's ORM; a URL of something
+        // that is not a database is ignored.
+        assert!(parse_dotenv(path, "DATABASE_URL=\"file:./dev.db\"\n").is_none());
+        assert!(parse_dotenv(path, "DB_CLIENT=sqlite3\n").is_none());
+        assert!(parse_dotenv(path, "DATABASE_URL=redis://localhost:6379\n").is_none());
     }
 
     #[test]

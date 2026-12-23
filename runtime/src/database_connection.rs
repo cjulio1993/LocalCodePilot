@@ -28,6 +28,9 @@ pub struct DatabaseCredentials {
     pub unresolved: Vec<&'static str>,
     /// Settings the file does not have at all.
     pub missing: Vec<&'static str>,
+    /// Options of a `DATABASE_URL` the connection test does not apply (`sslmode`…): the
+    /// test would not log in the way the project does, so it does not run (T053).
+    pub url_options: Vec<String>,
 }
 
 impl fmt::Debug for DatabaseCredentials {
@@ -39,6 +42,7 @@ impl fmt::Debug for DatabaseCredentials {
             .field("password", &self.password.as_ref().map(|_| "••••"))
             .field("unresolved", &self.unresolved)
             .field("missing", &self.missing)
+            .field("url_options", &self.url_options)
             .finish()
     }
 }
@@ -46,7 +50,10 @@ impl fmt::Debug for DatabaseCredentials {
 impl DatabaseCredentials {
     /// Database and user are needed to test; an empty password is valid.
     fn complete(&self) -> bool {
-        self.database.is_some() && self.user.is_some() && !self.unresolved.contains(&"senha")
+        self.database.is_some()
+            && self.user.is_some()
+            && !self.unresolved.contains(&"senha")
+            && self.url_options.is_empty()
     }
 
     /// The project's password, to create its user on a server the app manages (never shown
@@ -62,9 +69,16 @@ impl DatabaseCredentials {
             .unresolved
             .iter()
             .map(|name| format!("{name} usa uma variável"));
+        let options = (!self.url_options.is_empty()).then(|| {
+            format!(
+                "a URL usa opções que o teste não aplica ({})",
+                self.url_options.join(", ")
+            )
+        });
         missing
             .chain(unresolved)
             .filter(|text| !text.starts_with("senha ausente"))
+            .chain(options)
             .collect()
     }
 }
@@ -76,13 +90,21 @@ fn unresolved_value(value: &str) -> bool {
 }
 
 /// Reads database, user and password from the requirement's own file (`.env`,
-/// `.env.local` or `wp-config.php`).
+/// `.env.local` or `wp-config.php`). A `.env` without `DB_CONNECTION` but with
+/// `DATABASE_URL` is read from the URL (T053).
 pub fn read_credentials(requirement: &DatabaseRequirement) -> DatabaseCredentials {
     let contents = fs::read_to_string(&requirement.source).unwrap_or_default();
     let is_wordpress = requirement
         .source
         .file_name()
         .is_some_and(|name| name.eq_ignore_ascii_case("wp-config.php"));
+    if !is_wordpress
+        && dotenv_value(&contents, "DB_CONNECTION").is_none()
+        && let Some(text) = dotenv_value(&contents, "DATABASE_URL")
+        && let Some(url) = crate::database_url::parse(&text)
+    {
+        return credentials_from_url(&text, url);
+    }
     let lookup = |key: &str| -> Option<String> {
         if is_wordpress {
             wordpress_define(&contents, key)
@@ -90,22 +112,23 @@ pub fn read_credentials(requirement: &DatabaseRequirement) -> DatabaseCredential
             dotenv_value(&contents, key)
         }
     };
-    let names: [(&str, &'static str); 3] = if is_wordpress {
+    // Each setting with the names Node libraries use as fallbacks (T053).
+    let names: [(&[&str], &'static str); 3] = if is_wordpress {
         [
-            ("DB_NAME", "banco"),
-            ("DB_USER", "usuário"),
-            ("DB_PASSWORD", "senha"),
+            (&["DB_NAME"], "banco"),
+            (&["DB_USER"], "usuário"),
+            (&["DB_PASSWORD"], "senha"),
         ]
     } else {
         [
-            ("DB_DATABASE", "banco"),
-            ("DB_USERNAME", "usuário"),
-            ("DB_PASSWORD", "senha"),
+            (&["DB_DATABASE", "DB_NAME"], "banco"),
+            (&["DB_USERNAME", "DB_USER"], "usuário"),
+            (&["DB_PASSWORD", "DB_PASS"], "senha"),
         ]
     };
     let mut credentials = DatabaseCredentials::default();
-    for (key, label) in names {
-        let value = lookup(key);
+    for (keys, label) in names {
+        let value = keys.iter().find_map(|key| lookup(key));
         let usable = match &value {
             None => {
                 credentials.missing.push(label);
@@ -127,6 +150,27 @@ pub fn read_credentials(requirement: &DatabaseRequirement) -> DatabaseCredential
             _ => credentials.password = usable,
         }
     }
+    credentials
+}
+
+/// The access data of a `DATABASE_URL`. A URL written with variables cannot be read: its
+/// parts count as variables, like a `${...}` setting.
+fn credentials_from_url(text: &str, url: crate::database_url::DatabaseUrl) -> DatabaseCredentials {
+    let mut credentials = DatabaseCredentials::default();
+    if unresolved_value(text) {
+        credentials.unresolved = vec!["banco", "usuário", "senha"];
+        return credentials;
+    }
+    match url.database {
+        Some(database) => credentials.database = Some(database),
+        None => credentials.missing.push("banco"),
+    }
+    match url.user {
+        Some(user) => credentials.user = Some(user),
+        None => credentials.missing.push("usuário"),
+    }
+    credentials.password = url.password;
+    credentials.url_options = url.unsupported;
     credentials
 }
 
@@ -643,6 +687,69 @@ mod tests {
             port: engine.default_port(),
             compose_service: None,
         }
+    }
+
+    #[test]
+    fn reads_the_access_data_of_a_database_url() {
+        let path = temp_file(
+            ".env",
+            "DATABASE_URL=\"postgresql://app:p%40ss-MARCA-9@localhost:5432/loja?schema=public\"\n",
+        );
+        let credentials =
+            read_credentials(&requirement(path, DatabaseEngine::PostgreSql, "localhost"));
+        assert_eq!(credentials.database.as_deref(), Some("loja"));
+        assert_eq!(credentials.user.as_deref(), Some("app"));
+        assert_eq!(credentials.password_for_setup(), "p@ss-MARCA-9");
+        assert!(credentials.complete());
+        assert!(!format!("{credentials:?}").contains("MARCA-9"));
+    }
+
+    #[test]
+    fn a_database_url_with_login_options_is_not_tested() {
+        let path = temp_file(
+            ".env",
+            "DATABASE_URL=postgres://app:x@localhost/loja?sslmode=require\n",
+        );
+        let requirement = requirement(path, DatabaseEngine::PostgreSql, "localhost");
+        let credentials = read_credentials(&requirement);
+        assert!(!credentials.complete());
+        assert_eq!(
+            credentials.insufficient(),
+            ["a URL usa opções que o teste não aplica (sslmode)"]
+        );
+        let test = test_connection(&requirement, &credentials, Duration::from_millis(50)).unwrap();
+        assert_eq!(test.outcome, ConnectionOutcome::InsufficientData);
+        // Written with variables: nothing can be read from it.
+        let path = temp_file(
+            ".env",
+            "DATABASE_URL=postgres://${DB_USER}:${DB_PASS}@localhost/app\n",
+        );
+        let credentials = read_credentials(&requirement_for(path));
+        assert_eq!(credentials.unresolved, ["banco", "usuário", "senha"]);
+    }
+
+    fn requirement_for(source: PathBuf) -> DatabaseRequirement {
+        requirement(source, DatabaseEngine::PostgreSql, "localhost")
+    }
+
+    #[test]
+    fn node_names_are_read_when_the_laravel_ones_are_missing() {
+        let path = temp_file(
+            ".env",
+            "DB_CLIENT=pg\nDB_HOST=localhost\nDB_NAME=loja\nDB_USER=app\nDB_PASS=MARCA-SENHA-10\n",
+        );
+        let credentials = read_credentials(&requirement_for(path));
+        assert_eq!(credentials.database.as_deref(), Some("loja"));
+        assert_eq!(credentials.user.as_deref(), Some("app"));
+        assert_eq!(credentials.password_for_setup(), "MARCA-SENHA-10");
+        // DB_CONNECTION wins: its file is read by the Laravel names, not by DATABASE_URL.
+        let path = temp_file(
+            ".env",
+            "DB_CONNECTION=pgsql\nDB_DATABASE=laravel\nDB_USERNAME=sail\nDB_PASSWORD=x\nDATABASE_URL=postgres://other:y@localhost/other\n",
+        );
+        let credentials = read_credentials(&requirement_for(path));
+        assert_eq!(credentials.database.as_deref(), Some("laravel"));
+        assert_eq!(credentials.user.as_deref(), Some("sail"));
     }
 
     #[test]
