@@ -10,6 +10,12 @@ O app mostra esta lista uma vez depois de atualizar, em "LocalCodePilot atualiza
 
 O CI falha se a versão do app não tiver a sua seção válida aqui.
 
+## 1.0.0-beta.1
+
+- Bancos configurados por URL de conexão (Prisma, Symfony, Rails) e pelos nomes de Node são reconhecidos.
+- Docker e Podman mostram Iniciando até o app confirmar que o motor ligou.
+- Telas mais alinhadas, com títulos e cores consistentes.
+
 ## 1.0.0-alpha.3
 
 - PostgreSQL sem senha: o app pode criar e salvar uma senha, após sua confirmação.

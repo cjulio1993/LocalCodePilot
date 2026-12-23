@@ -6,6 +6,8 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ## [Não publicado]
 
+## [1.0.0-beta.1] - 2026-12-23
+
 ### Alterado
 
 - Revisão visual antes da beta: uma escala única de títulos (página, grupo e seção) em todas as telas; na lista de Projetos, o nome, o estado, o endereço e as ações de cada linha ficam alinhados; a coluna **Endereço** tem título e mostra **Sem endereço** quando o projeto não tem site; em **O que roda**, a porta aparece como **Porta 3000** ou **Sem porta**; botões principais com o mesmo azul em todo o app; a etiqueta da linguagem tem a mesma cor na lista e na página do projeto; **Configurações** ganha título e frase, como as outras telas, e os logs salvos ficam num cartão; o campo de busca da **Ajuda** ganha borda; a barra do topo deixa de repetir o nome da página; o número de projetos na barra recolhida não cruza mais a borda do ícone.
@@ -439,7 +441,9 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 - Automação de release com pacote ZIP e arquivo de verificação SHA-256.
 - Etapa opcional de assinatura Authenticode por Microsoft Artifact Signing.
 
-[Não publicado]: https://github.com/cjulio1993/LocalCodePilot/compare/v1.0.0-alpha.2...HEAD
+[Não publicado]: https://github.com/cjulio1993/LocalCodePilot/compare/v1.0.0-beta.1...HEAD
+[1.0.0-beta.1]: https://github.com/cjulio1993/LocalCodePilot/compare/v1.0.0-alpha.3...v1.0.0-beta.1
+[1.0.0-alpha.3]: https://github.com/cjulio1993/LocalCodePilot/compare/v1.0.0-alpha.2...v1.0.0-alpha.3
 [1.0.0-alpha.2]: https://github.com/cjulio1993/LocalCodePilot/compare/v1.0.0-alpha.1...v1.0.0-alpha.2
 [1.0.0-alpha.1]: https://github.com/cjulio1993/LocalCodePilot/compare/v0.4.0-alpha.10...v1.0.0-alpha.1
 [0.4.0-alpha.1]: https://github.com/cjulio1993/LocalCodePilot/compare/v0.3.0-alpha.1...v0.4.0-alpha.1
