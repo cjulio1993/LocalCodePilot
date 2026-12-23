@@ -658,7 +658,7 @@ mod tests {
     #[test]
     fn the_stopped_search_names_the_folder() {
         assert_eq!(
-            crate::app::stopped_root_sentence(Path::new("C:\\dev\\Mono")),
+            crate::app::stopped_root_sentence(&Path::new("dev").join("Mono")),
             "A busca parou em Mono porque ela foi reconhecida como projeto. Pode haver outros projetos nas subpastas."
         );
     }
