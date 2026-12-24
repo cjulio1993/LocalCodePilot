@@ -3,12 +3,13 @@
 use super::{
     DependencyInstall, DependencyInstallEvent, HttpHealthStatus, Page, ProjectEnvironment,
     classify_http_health, dependency_error_suggestion, find_executable, initials_from_username,
-    inspect_project_environment, is_localcodepilot_qa_project, laravel_major, lowercase_hex,
-    mix_project_needs_dependencies, nav_name, prepare_laravel_migration_files, probe_http_health,
-    process_error_suggestion, process_exposes_application_url, process_matches_search,
-    project_count_text, project_process_ids, resolve_environment_plan,
-    resolve_environment_plan_with_tools_directory, run_dependency_installs,
-    runtime_requirement_status, scan_roots_text, update_versions_line, words,
+    inspect_project_environment, is_localcodepilot_qa_project, language_the_app_does_not_install,
+    laravel_major, lowercase_hex, mix_project_needs_dependencies, nav_name,
+    prepare_laravel_migration_files, probe_http_health, process_error_suggestion,
+    process_exposes_application_url, process_matches_search, project_count_text,
+    project_process_ids, resolve_environment_plan, resolve_environment_plan_with_tools_directory,
+    run_dependency_installs, runtime_requirement_status, scan_roots_text, update_versions_line,
+    words,
 };
 use super::{Notification, UPDATE_RESULT_NOTIFICATION_DURATION};
 use super::{PROJECT_MANIFEST_SOURCE, plan_confirm_label, plan_window_title};
@@ -945,6 +946,15 @@ fn runs_a_dependency_install_step_in_the_project_directory() {
     assert!(logs.iter().any(|line| line.starts_with('$')));
     assert!(logs.iter().any(|line| line.starts_with("[concluído]")));
     fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn a_language_the_app_does_not_install_is_named_with_what_to_do() {
+    assert_eq!(language_the_app_does_not_install("julia"), Some("Julia"));
+    assert_eq!(language_the_app_does_not_install("Rscript"), Some("R"));
+    assert_eq!(language_the_app_does_not_install("mix"), Some("Elixir"));
+    // A tool that is not a language keeps the program's name.
+    assert_eq!(language_the_app_does_not_install("cargo"), None);
 }
 
 #[test]

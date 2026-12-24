@@ -431,6 +431,13 @@ impl ProjectEnvironment {
                 "latest" | "stable" => format!("Instale {}", requirement.runtime),
                 version => format!("Instale {} {version}", requirement.runtime),
             })
+        } else if let [program] = self.missing_programs.as_slice()
+            && let Some(language) = language_the_app_does_not_install(program)
+        {
+            // The junior reads what to do without opening "Detalhes".
+            Some(format!(
+                "O LocalCodePilot ainda não instala {language}. Instale {language} e use Atualizar."
+            ))
         } else if !self.missing_programs.is_empty() {
             Some(format!("Instale: {}", self.missing_programs.join(", ")))
         } else if !self.missing_php_extensions.is_empty() {
@@ -2203,3 +2210,21 @@ mod output_tests {
 #[cfg(test)]
 #[path = "app_tests.rs"]
 mod tests;
+
+/// The language behind a program the app starts but does not install yet: the card names it
+/// instead of the bare program ("Instale: julia").
+pub(super) fn language_the_app_does_not_install(program: &str) -> Option<&'static str> {
+    Some(match program {
+        "julia" => "Julia",
+        "ruby" | "bundle" | "rackup" => "Ruby",
+        "perl" => "Perl",
+        "Rscript" | "R" => "R",
+        "lua" => "Lua",
+        "elixir" | "mix" | "iex" => "Elixir",
+        "swift" => "Swift",
+        "kotlin" | "kotlinc" => "Kotlin",
+        "sbt" | "scala" | "scala-cli" => "Scala",
+        "deno" => "Deno",
+        _ => return None,
+    })
+}
