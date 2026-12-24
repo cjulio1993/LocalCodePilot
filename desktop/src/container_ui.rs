@@ -1159,7 +1159,7 @@ impl LocalCodePilot {
         let path = self.environment_path.clone();
         let catalog = self.container_state.compose_catalog.clone();
         match command.action {
-            ContainerAction::Start | ContainerAction::Stop => {
+            ContainerAction::Start | ContainerAction::Stop | ContainerAction::Rebuild => {
                 let action = command.action;
                 let Some(project) = self
                     .container_state
@@ -3205,13 +3205,51 @@ impl LocalCodePilot {
                 }
             });
         }
+        // "Reconstruir" passes the same Compose protection as Iniciar (T069).
+        let directory = &environment.project.directory;
+        let rebuild_guard = if ready && compose {
+            guard_environment_action(
+                ContainerAction::Rebuild,
+                &self.compose_environment_safety(directory, engine),
+                directory,
+            )
+            .map_err(|blocked| blocked.summary.to_string())
+        } else {
+            Err("O motor de containers não está pronto.".to_owned())
+        };
         for row in &environment.services {
-            let Some(container) = row.container else {
+            let rebuild = environment.project.rebuild_command(engine, &row.name);
+            if row.container.is_none() && rebuild.is_none() {
                 continue;
-            };
-            ui.horizontal(|ui| {
+            }
+            ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(&row.name).strong().size(12.0));
-                self.container_buttons(ui, container, executing, requests);
+                if let Some(container) = row.container {
+                    self.container_buttons(ui, container, executing, requests);
+                }
+                if let Some(command) = rebuild {
+                    let response = announced(
+                        ui.add_enabled(
+                            !executing && rebuild_guard.is_ok(),
+                            egui::Button::new(command.label),
+                        ),
+                        egui::Role::Button,
+                        &format!("{} {}", command.label, row.name),
+                    );
+                    match &rebuild_guard {
+                        Err(reason) => {
+                            response.on_disabled_hover_text(reason.as_str());
+                        }
+                        Ok(()) => {
+                            if response
+                                .on_hover_text(ContainerAction::Rebuild.description())
+                                .clicked()
+                            {
+                                requests.command = Some(command);
+                            }
+                        }
+                    }
+                }
             });
         }
     }
@@ -3238,7 +3276,13 @@ impl LocalCodePilot {
                 command.label
             };
             let guard = self.container_action_guard(action, container);
-            let response = ui.add_enabled(!executing && guard.is_ok(), egui::Button::new(label));
+            // Each row repeats the same buttons: the name says which service (T069).
+            let who = container.service.as_deref().unwrap_or(&container.name);
+            let response = announced(
+                ui.add_enabled(!executing && guard.is_ok(), egui::Button::new(label)),
+                egui::Role::Button,
+                &format!("{label} {who}"),
+            );
             match guard {
                 Err(blocked) => {
                     response.on_disabled_hover_text(blocked.summary);
@@ -3446,6 +3490,7 @@ impl LocalCodePilot {
             _ if command.action == ContainerAction::StopOtherProject => {
                 "Parar containers".to_owned()
             }
+            _ if command.action == ContainerAction::Rebuild => "Reconstruir".to_owned(),
             Some(names @ [_, ..]) if names.len() <= 3 => format!("Parar {}", join_names(names)),
             Some([_, ..]) => "Parar serviços".to_owned(),
             _ => "Confirmar e executar".to_owned(),
@@ -3471,6 +3516,19 @@ impl LocalCodePilot {
                     ui.label(
                         RichText::new("Esta ação altera o ambiente de containers do projeto.")
                             .color(theme::WARNING),
+                    );
+                }
+                if command.action == ContainerAction::Rebuild {
+                    ui.add_space(4.0);
+                    ui.label(format!(
+                        "Serviços incluídos nesta reconstrução: {}.",
+                        join_names(ContainerProject::rebuilt_services(&command))
+                    ));
+                    ui.label(
+                        RichText::new(
+                            "Esta ação pode recriar os containers listados e baixar imagens-base. Os dados dos volumes não serão removidos.",
+                        )
+                        .color(theme::MUTED),
                     );
                 }
                 if command.action == ContainerAction::StopOtherProject {

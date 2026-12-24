@@ -415,8 +415,10 @@ fn parse_compose_at(
             })
             .unwrap_or_default();
         let build = service.get("build");
-        let (context, dockerfile, args) = match build {
-            Some(Value::String(context)) => (Some(context.clone()), None, String::new()),
+        let (context, dockerfile, args, target) = match build {
+            Some(Value::String(context)) => {
+                (Some(context.clone()), None, String::new(), String::new())
+            }
             Some(build) => {
                 let args = match build.get("args") {
                     Some(Value::Mapping(map)) => {
@@ -453,16 +455,22 @@ fn parse_compose_at(
                         .and_then(Value::as_str)
                         .map(str::to_owned),
                     args,
+                    // Another stage of the same Dockerfile is another image (T069).
+                    build
+                        .get("target")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned(),
                 )
             }
-            None => (None, None, String::new()),
+            None => (None, None, String::new(), String::new()),
         };
         let build_context = context
             .as_deref()
             .and_then(|context| host_folder(base, context).or_else(|| Some(base.join(context))));
         let build_key = build_context.as_ref().map(|context| {
             format!(
-                "{}|{}|{args}",
+                "{}|{}|{args}|{target}",
                 context.display(),
                 dockerfile.as_deref().unwrap_or("Dockerfile")
             )
@@ -532,6 +540,39 @@ fn port_label(value: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn another_build_stage_is_another_image() {
+        let root = fixture("estagios");
+        fs::write(
+            root.join("compose.yaml"),
+            "services:
+  api:
+    build:
+      context: .
+      target: app
+  worker:
+    build:
+      context: .
+      target: app
+  tests:
+    build:
+      context: .
+      target: tests
+",
+        )
+        .unwrap();
+        let projects = detect_container_projects(&root);
+        let key = |name: &str| {
+            projects[0]
+                .services
+                .iter()
+                .find(|service| service.name == name)
+                .and_then(|service| service.build_key.clone())
+        };
+        assert_eq!(key("api"), key("worker"));
+        assert_ne!(key("api"), key("tests"));
+    }
 
     #[test]
     fn reads_included_files_builds_mounts_and_profiles() {

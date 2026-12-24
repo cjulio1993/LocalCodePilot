@@ -180,8 +180,8 @@ pub struct ContainerService {
     /// The folder the image is built from, resolved against the file that declares the
     /// service (T067).
     pub build_context: Option<PathBuf>,
-    /// Context, Dockerfile and build arguments: services with the same key build the same
-    /// image, like an API and its queue workers (T067).
+    /// Context, Dockerfile, build arguments and target stage: services with the same key
+    /// build the same image, like an API and its queue workers (T067, T069).
     pub build_key: Option<String>,
     /// Folders of the machine mounted into the container, resolved like `build_context`.
     pub binds: Vec<PathBuf>,
@@ -362,6 +362,9 @@ pub enum ContainerAction {
     LogsExisting,
     /// Stops, by ID, the containers of another project that shares this environment's name.
     StopOtherProject,
+    /// Builds a service's image again and recreates it, with the services that build the
+    /// same image (T069).
+    Rebuild,
 }
 
 impl ContainerAction {
@@ -382,6 +385,7 @@ impl ContainerAction {
             Self::StopOtherProject => {
                 "Interrompe só os containers listados do outro projeto, sem removê-los."
             }
+            Self::Rebuild => "Reconstrói a imagem e atualiza este serviço.",
         }
     }
 
@@ -395,6 +399,7 @@ impl ContainerAction {
                 | Self::StopExisting
                 | Self::RestartExisting
                 | Self::StopOtherProject
+                | Self::Rebuild
         )
     }
 }
@@ -480,6 +485,57 @@ impl ContainerProject {
         })
     }
 
+    /// "Reconstruir" of a service whose image the Compose file builds: `up --detach --build`
+    /// with the service and the others built the same way (same context, Dockerfile and
+    /// build arguments), like the queue workers of an API (T069). The services named are
+    /// recreated; the others are left as they are.
+    pub fn rebuild_command(
+        &self,
+        engine: ContainerEngine,
+        service: &str,
+    ) -> Option<ContainerCommand> {
+        if self.error.is_some() || self.compose_file.is_none() {
+            return None;
+        }
+        let chosen = self
+            .services
+            .iter()
+            .find(|candidate| candidate.name == service && candidate.builds_image)?;
+        let mut names = vec![chosen.name.clone()];
+        if let Some(key) = &chosen.build_key {
+            let mut same: Vec<_> = self
+                .services
+                .iter()
+                .filter(|other| other.name != chosen.name && other.build_key.as_ref() == Some(key))
+                .map(|other| other.name.clone())
+                .collect();
+            same.sort();
+            same.dedup();
+            names.extend(same);
+        }
+        let mut args = vec!["compose".to_owned()];
+        args.extend(self.compose_file_arguments());
+        args.extend(self.profile_arguments(engine));
+        args.extend(["up", "--detach", "--build"].map(str::to_owned));
+        args.extend(names);
+        Some(ContainerCommand {
+            action: ContainerAction::Rebuild,
+            label: "Reconstruir",
+            program: engine.program(),
+            args,
+            working_directory: self.directory.clone(),
+        })
+    }
+
+    /// The services a "Reconstruir" command recreates, in its order (T069).
+    pub fn rebuilt_services(command: &ContainerCommand) -> &[String] {
+        command
+            .args
+            .iter()
+            .position(|arg| arg == "--build")
+            .map_or(&[], |index| &command.args[index + 1..])
+    }
+
     pub fn proposed_commands(&self, engine: ContainerEngine) -> Vec<ContainerCommand> {
         if self.error.is_some() {
             return Vec::new();
@@ -559,6 +615,72 @@ mod tests {
             profiles: profiles.iter().map(|profile| (*profile).into()).collect(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn rebuilding_a_service_takes_the_workers_that_build_the_same_image() {
+        let built = |name: &str, key: Option<&str>| ContainerService {
+            name: name.into(),
+            builds_image: true,
+            build_key: key.map(str::to_owned),
+            ..Default::default()
+        };
+        let project = ContainerProject {
+            directory: "/p".into(),
+            compose_file: Some("/p/compose.yaml".into()),
+            services: vec![
+                built("api-c", Some("docker/services|Dockerfile|SERVICE=c")),
+                built(
+                    "api-c-worker-b",
+                    Some("docker/services|Dockerfile|SERVICE=c"),
+                ),
+                built(
+                    "api-c-worker-a",
+                    Some("docker/services|Dockerfile|SERVICE=c"),
+                ),
+                built("api-d", Some("docker/services|Dockerfile|SERVICE=d")),
+                ContainerService {
+                    name: "redis".into(),
+                    image: Some("redis:7".into()),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let command = project
+            .rebuild_command(ContainerEngine::Docker, "api-c")
+            .unwrap();
+        assert_eq!(command.action, ContainerAction::Rebuild);
+        assert_eq!(
+            command.args,
+            [
+                "compose",
+                "--file",
+                "compose.yaml",
+                "up",
+                "--detach",
+                "--build",
+                "api-c",
+                "api-c-worker-a",
+                "api-c-worker-b"
+            ]
+        );
+        assert_eq!(
+            ContainerProject::rebuilt_services(&command),
+            ["api-c", "api-c-worker-a", "api-c-worker-b"]
+        );
+        // Another image: only that service.
+        let other = project
+            .rebuild_command(ContainerEngine::Docker, "api-d")
+            .unwrap();
+        assert_eq!(ContainerProject::rebuilt_services(&other), ["api-d"]);
+        // A service from a ready image has nothing to build.
+        assert!(
+            project
+                .rebuild_command(ContainerEngine::Docker, "redis")
+                .is_none()
+        );
+        assert!(ContainerAction::Rebuild.changes_environment());
     }
 
     #[test]
