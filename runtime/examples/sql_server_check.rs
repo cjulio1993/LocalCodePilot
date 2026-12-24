@@ -15,8 +15,13 @@ use localcodepilot_runtime::{
     sql_server_container::{self, ContainerKind, ContainerState},
 };
 use std::{
-    cell::RefCell, collections::HashMap, env, fs, path::Path, path::PathBuf, process::ExitCode,
-    time::Duration,
+    cell::RefCell,
+    collections::HashMap,
+    env, fs,
+    path::Path,
+    path::PathBuf,
+    process::ExitCode,
+    time::{Duration, Instant},
 };
 
 /// The Credential Manager exists only on Windows: the test keeps the passwords in memory.
@@ -301,10 +306,20 @@ fn main() -> ExitCode {
         started.is_ok(),
         format!(" {started:?}"),
     );
+    // As the app does (sql_project_login): the databases may still be recovering for a few
+    // seconds after the administrator gets in.
+    let mut after_restart = login(&good);
+    let restarted = Instant::now();
+    while after_restart != Some(ConnectionOutcome::Connected)
+        && restarted.elapsed() < Duration::from_secs(15)
+    {
+        std::thread::sleep(Duration::from_secs(2));
+        after_restart = login(&good);
+    }
     check(
         "o projeto entra depois de reiniciar",
-        login(&good) == Some(ConnectionOutcome::Connected),
-        String::new(),
+        after_restart == Some(ConnectionOutcome::Connected),
+        format!(" {after_restart:?}"),
     );
     let _ = sql_server_container::stop(&server, None);
     // Cleanup of the test: container, volume and credentials.

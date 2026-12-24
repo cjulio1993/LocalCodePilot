@@ -84,7 +84,9 @@ fn main() {
 
     // The app looks for the program again in the PATH it reloads after an installation.
     let path = refreshed_environment_path().unwrap_or_else(|error| fail(&error));
-    let wanted: String = version.split('.').take(2).collect::<Vec<_>>().join(".");
+    // Major, minor and patch: a program that was already on the machine (the runner has PHP
+    // 8.5 in c:\tools) must not pass for the one winget installed.
+    let wanted: String = version.split('.').take(3).collect::<Vec<_>>().join(".");
     let mut seen = Vec::new();
     for folder in env::split_paths(&path) {
         for name in [format!("{program}.exe"), format!("{program}.bat")] {

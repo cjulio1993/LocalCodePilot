@@ -2578,6 +2578,23 @@ fn project_login(requirement: &DatabaseRequirement) -> Option<ConnectionTest> {
     )
 }
 
+/// The project's login on a SQL Server container that has just started: the server lets the
+/// administrator in before it finishes recovering the databases, so the first login of the
+/// project may fail for a few seconds. A login that keeps failing is reported as it is.
+fn sql_project_login(requirement: &DatabaseRequirement) -> Option<ConnectionTest> {
+    let started = std::time::Instant::now();
+    loop {
+        let test = project_login(requirement);
+        let connected = test
+            .as_ref()
+            .is_some_and(|test| test.outcome == ConnectionOutcome::Connected);
+        if connected || started.elapsed() >= Duration::from_secs(15) {
+            return test;
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    }
+}
+
 fn login_failure(
     requirement: &DatabaseRequirement,
     test: Option<ConnectionTest>,
@@ -3008,7 +3025,7 @@ fn sql_project_ready(
         return cancelled(with_project(actions));
     }
     let _ = sender.send(JobEvent::Step(DatabaseStep::TestingLogin));
-    let test = project_login(requirement);
+    let test = sql_project_login(requirement);
     if cancel.cancel.requested() {
         return cancelled(with_project(actions));
     }
