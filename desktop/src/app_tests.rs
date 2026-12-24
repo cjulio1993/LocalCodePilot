@@ -55,27 +55,6 @@ fn a_found_port_prefers_the_printed_address_and_skips_debuggers() {
 }
 
 #[test]
-fn the_folder_lock_names_up_to_three_running_projects() {
-    let names = |count: usize| {
-        (1..=count)
-            .map(|index| format!("p{index}"))
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        super::folder_lock_sentence(&names(1)),
-        "Não é possível alterar as pastas enquanto houver projetos rodando: p1."
-    );
-    assert_eq!(
-        super::folder_lock_sentence(&names(3)),
-        "Não é possível alterar as pastas enquanto houver projetos rodando: p1, p2, p3."
-    );
-    assert_eq!(
-        super::folder_lock_sentence(&names(5)),
-        "Não é possível alterar as pastas enquanto houver projetos rodando: p1, p2, p3, e mais 2."
-    );
-}
-
-#[test]
 fn a_saved_tab_of_servicos_opens_projetos() {
     // Serviços left the sidebar (T038.04): its saved tabs open the start page.
     for key in ["processes", "containers", "databases"] {
@@ -1283,4 +1262,57 @@ fn a_start_that_waited_minutes_says_how_long() {
         "O servidor não respondeu na porta 3103 após 10 minutos. Veja os logs para investigar."
     );
     assert_eq!(long.details(), ["Tempo de espera pela porta: 600 segundos"]);
+}
+
+#[test]
+fn a_new_search_keeps_the_projects_that_run() {
+    // T075: a search replaced the processes, so folders could not change while one ran.
+    use super::process_state::merge_processes;
+    use localcodepilot_core::processes::ProcessState;
+    use std::collections::HashSet;
+    let process = |id: &str, state: ProcessState, pid: Option<u32>| ProjectProcess {
+        id: id.into(),
+        project_name: id.into(),
+        project_path: PathBuf::from(id),
+        working_directory: PathBuf::from(id),
+        name: "Servidor".into(),
+        program: "node".into(),
+        args: vec![],
+        state,
+        process_id: pid,
+        exit_code: None,
+        expected_port: None,
+        port_override: None,
+        prepare: vec![],
+    };
+    let previous = vec![
+        process("loja", ProcessState::Running, Some(10)),
+        process("api", ProcessState::Running, Some(11)),
+        process("blog", ProcessState::Failed, None),
+    ];
+    // The new search finds loja and blog (fresh, stopped) and a new project; api's folder
+    // left the search.
+    let found = vec![
+        process("blog", ProcessState::Stopped, None),
+        process("loja", ProcessState::Stopped, None),
+        process("novo", ProcessState::Stopped, None),
+    ];
+    let active = HashSet::from(["loja".to_owned(), "api".to_owned()]);
+    let merged = merge_processes(previous, found, &active);
+    let summary = merged
+        .iter()
+        .map(|process| (process.id.as_str(), process.state, process.process_id))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        summary,
+        [
+            // An inactive one comes from the search, its failure forgotten.
+            ("blog", ProcessState::Stopped, None),
+            // The running one keeps its state and PID.
+            ("loja", ProcessState::Running, Some(10)),
+            ("novo", ProcessState::Stopped, None),
+            // Still running though the search no longer finds it.
+            ("api", ProcessState::Running, Some(11)),
+        ]
+    );
 }

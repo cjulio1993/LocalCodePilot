@@ -610,6 +610,8 @@ pub struct LocalCodePilot {
     /// Folders the last search could not read: the list may be incomplete (T060).
     unreadable_folders: Vec<PathBuf>,
     scan_root_migration: Option<ScanRootMigration>,
+    /// Projects active when a search no longer found them: they stay until stopped (T075).
+    outside_search: HashSet<PathBuf>,
     discovery: Option<Receiver<DiscoveryEvent>>,
     workspace_state: config::WorkspaceState,
     workspace_dirty: bool,
@@ -788,6 +790,7 @@ impl LocalCodePilot {
             stopped_roots: Vec::new(),
             unreadable_folders: Vec::new(),
             scan_root_migration,
+            outside_search: HashSet::new(),
             discovery: Some(receiver),
             workspace_state,
             workspace_dirty: recovered_preparation
@@ -934,22 +937,41 @@ impl LocalCodePilot {
                     "{} projeto(s) encontrado(s) · atualizando diagnósticos...",
                     projects.len()
                 ));
+                // A project running, starting or compiling stays, even outside the folders
+                // searched now; it leaves at a search after it stops (T075).
+                let active = self.managed.active_ids();
+                let kept = self
+                    .projects
+                    .iter()
+                    .filter(|project| !projects.iter().any(|found| found.path == project.path))
+                    .filter(|project| {
+                        self.managed.processes.iter().any(|process| {
+                            process.project_path == project.path && active.contains(&process.id)
+                        })
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>();
+                self.outside_search = kept.iter().map(|project| project.path.clone()).collect();
+                let mut projects = projects;
+                projects.extend(kept);
                 self.projects = projects;
                 let _ = config::save_project_cache(&self.projects);
                 self.refresh_containers(ctx.clone());
             }
             Ok(DiscoveryEvent::Processes(processes)) => {
-                self.managed.processes = processes;
-                self.managed.assigned_ports.clear();
-                self.managed.port_conflicts.clear();
-                self.managed.failures.clear();
+                self.managed.merge_rescan(processes);
             }
             Ok(DiscoveryEvent::EnvironmentPath(path)) => {
                 if path.is_some() {
                     self.environment_path = path;
                 }
             }
-            Ok(DiscoveryEvent::Environments(environments)) => {
+            Ok(DiscoveryEvent::Environments(mut environments)) => {
+                for path in &self.outside_search {
+                    if let Some(environment) = self.project_environments.remove(path) {
+                        environments.entry(path.clone()).or_insert(environment);
+                    }
+                }
                 self.project_environments = environments;
                 self.discovery = None;
                 self.notify("Projetos e ambientes atualizados");
@@ -980,7 +1002,7 @@ impl LocalCodePilot {
 
     /// "Procurar também nas subpastas": remembered for this folder, then a new search.
     fn search_subfolders_too(&mut self, ctx: &egui::Context, root: PathBuf) {
-        if self.managed.has_active_processes() || self.discovery.is_some() {
+        if self.discovery.is_some() {
             return;
         }
         if !self.deep_scan_roots.contains(&root) {
@@ -1005,10 +1027,6 @@ impl LocalCodePilot {
     }
 
     fn refresh_projects(&mut self, ctx: &egui::Context) {
-        if self.managed.has_active_processes() {
-            self.notify("Pare os processos ativos antes de atualizar os projetos");
-            return;
-        }
         if self.discovery.is_some() {
             return;
         }
@@ -1024,10 +1042,6 @@ impl LocalCodePilot {
     }
 
     fn add_scan_root(&mut self, ctx: &egui::Context, path: PathBuf) {
-        if self.managed.has_active_processes() {
-            self.notify("Pare os processos ativos antes de adicionar uma pasta");
-            return;
-        }
         let path = path.canonicalize().unwrap_or(path);
         if self.scan_roots.iter().any(|root| root == &path) {
             self.notify("Essa pasta já faz parte da varredura");
@@ -1049,10 +1063,6 @@ impl LocalCodePilot {
     }
 
     fn remove_scan_root(&mut self, ctx: &egui::Context, path: &Path) {
-        if self.managed.has_active_processes() {
-            self.notify("Pare os processos ativos antes de remover uma pasta");
-            return;
-        }
         self.scan_roots.retain(|root| root != path);
         self.notify(match config::save_scan_roots(&self.scan_roots) {
             Ok(()) => "Pasta removida. Atualizando os projetos...".into(),
@@ -1069,10 +1079,6 @@ impl LocalCodePilot {
     }
 
     fn reset_scan_roots(&mut self, ctx: &egui::Context) {
-        if self.managed.has_active_processes() {
-            self.notify("Pare os processos ativos antes de restaurar as pastas");
-            return;
-        }
         self.scan_roots = FilesystemProjectSource::common_locations().roots().to_vec();
         self.notify(match config::save_scan_roots(&self.scan_roots) {
             Ok(()) => "Pastas padrão restauradas. Atualizando os projetos...".into(),
@@ -1089,9 +1095,9 @@ impl LocalCodePilot {
     }
 
     fn projects_page(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
-        let has_active_processes = self.managed.has_active_processes();
         let scanning = self.discovery.is_some();
-        let can_change_roots = !scanning && !has_active_processes;
+        // Folders can change with projects running: the search keeps them (T075).
+        let can_change_roots = !scanning;
         let mut add_folder = false;
         let mut refresh = false;
         let mut toggle_roots = false;
@@ -1140,46 +1146,6 @@ impl LocalCodePilot {
         } else {
             ui.horizontal_wrapped(|ui| summary(ui));
             ui.horizontal(|ui| buttons(ui));
-        }
-        // The protection stays; the sentence names who holds it and leads there (CA-9).
-        if has_active_processes {
-            let running = self.running_projects();
-            let names = running
-                .iter()
-                .map(|(_, name)| name.clone())
-                .collect::<Vec<_>>();
-            ui.label(
-                RichText::new(folder_lock_sentence(&names))
-                    .color(theme::WARNING)
-                    .size(12.0),
-            );
-            let mut open = None;
-            let mut open_running = false;
-            ui.horizontal_wrapped(|ui| {
-                for (path, name) in running.iter().take(3) {
-                    let label = format!("Ver {name}");
-                    if announced(ui.link(&label), egui::Role::Link, &label).clicked() {
-                        open = Some(path.clone());
-                    }
-                }
-                if running.len() > 3
-                    && announced(
-                        ui.link("Ver os projetos rodando"),
-                        egui::Role::Link,
-                        "Ver os projetos rodando",
-                    )
-                    .clicked()
-                {
-                    open_running = true;
-                }
-            });
-            if let Some(path) = open {
-                self.open_project_page(ctx, path);
-            }
-            if open_running {
-                self.workspace_state.project_filter = "running".to_owned();
-                self.workspace_dirty = true;
-            }
         }
         if let Some(migration) = &self.scan_root_migration {
             ui.add_space(6.0);
@@ -1279,12 +1245,17 @@ impl LocalCodePilot {
                         let unavailable = self.unavailable_roots.contains(root);
                         ui.horizontal(|ui| {
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if ui
-                                    .add_enabled(
+                                // A screen reader hears which folder each button removes.
+                                let spoken = format!("Remover {}", display_path(root));
+                                if announced(
+                                    ui.add_enabled(
                                         can_change_roots,
                                         egui::Button::new("Remover").small(),
-                                    )
-                                    .clicked()
+                                    ),
+                                    egui::Role::Button,
+                                    &spoken,
+                                )
+                                .clicked()
                                 {
                                     root_to_remove = Some(root.clone());
                                 }
@@ -1920,22 +1891,6 @@ fn button_width(ui: &egui::Ui, text: &str) -> f32 {
         egui::TextStyle::Button,
     );
     galley.size().x + 2.0 * ui.spacing().button_padding.x
-}
-
-/// Why "Adicionar pasta" and "Atualizar" wait (T039.03, CA-9): up to three running
-/// projects by name, then how many more.
-fn folder_lock_sentence(names: &[String]) -> String {
-    let shown = names.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
-    match names.len() {
-        0 => "Não é possível alterar as pastas enquanto houver projetos rodando.".to_owned(),
-        1..=3 => {
-            format!("Não é possível alterar as pastas enquanto houver projetos rodando: {shown}.")
-        }
-        count => format!(
-            "Não é possível alterar as pastas enquanto houver projetos rodando: {shown}, e mais {}.",
-            count - 3
-        ),
-    }
 }
 
 /// Gives a search field without a visible label a name for assistive technologies.

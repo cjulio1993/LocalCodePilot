@@ -331,6 +331,18 @@ fn no_command_reason(languages: &[RuntimeKind], ambiguous: Option<&str>) -> Stri
 }
 
 /// The card's diagnosis: the first rule that holds, with what the app observed for it.
+/// A project kept while active though no longer in the folders searched (T075): the row says
+/// so, so that it leaving the list after it stops does not read as a lost project.
+pub(super) fn mark_outside_search(summary: &mut ProjectSummary) {
+    summary.reason = Some(match summary.reason.take() {
+        Some(reason) => format!("Fora das pastas de busca. {reason}"),
+        None => "Fora das pastas de busca".to_owned(),
+    });
+    summary.technical.push(
+        "Esta pasta não está mais na busca. O projeto continua aqui enquanto estiver ativo.".into(),
+    );
+}
+
 pub(super) fn summarize_project(facts: &ProjectFacts<'_>) -> ProjectSummary {
     let mut summary = decide(facts);
     summary.evidence = evidence(summary.rule, facts);
@@ -1332,6 +1344,9 @@ impl LocalCodePilot {
         {
             summary.reason = Some(reason.to_owned());
             summary.primary = PrimaryAction::Details;
+        }
+        if self.outside_search.contains(&project.path) {
+            mark_outside_search(&mut summary);
         }
         summary
     }
@@ -3559,6 +3574,30 @@ mod tests {
             Some("Preparando o projeto. A primeira execução pode levar alguns minutos.")
         );
         assert_eq!(summary.primary, PrimaryAction::ViewLogs);
+    }
+
+    #[test]
+    fn a_project_outside_the_search_says_so() {
+        // T075: kept while active though its folder left the search.
+        let environment = ready();
+        let mut running = facts(&environment);
+        running.running = true;
+        let mut summary = summarize_project(&running);
+        assert_eq!(summary.reason, None);
+        mark_outside_search(&mut summary);
+        assert_eq!(summary.state, ProjectState::Running);
+        assert_eq!(summary.reason.as_deref(), Some("Fora das pastas de busca"));
+        assert_eq!(
+            summary.technical,
+            ["Esta pasta não está mais na busca. O projeto continua aqui enquanto estiver ativo."]
+        );
+        let mut stopped = summarize_project(&facts(&environment));
+        let reason = stopped.reason.clone().unwrap();
+        mark_outside_search(&mut stopped);
+        assert_eq!(
+            stopped.reason,
+            Some(format!("Fora das pastas de busca. {reason}"))
+        );
     }
 
     #[test]
