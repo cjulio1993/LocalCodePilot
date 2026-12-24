@@ -346,7 +346,11 @@ const SECTIONS: &[HelpSection] = &[
             ),
             Block::Item(
                 "Ambiente",
-                "mostra o que este computador tem, em dois grupos. Controlado pelo LocalCodePilot: os motores Docker e Podman, com Iniciar ali mesmo e a confirmação de sempre, e os bancos de dados dos projetos. Encontrado neste computador: containers que não são de um projeto da lista, só com Ver logs, e as linguagens.",
+                "mostra os recursos deste computador. Para reunir projetos que funcionam juntos, use Ambientes de projetos em Projetos. Ambiente mostra o que este computador tem, em dois grupos. Controlado pelo LocalCodePilot: os motores Docker e Podman, com Iniciar ali mesmo e a confirmação de sempre, e os bancos de dados dos projetos. Encontrado neste computador: containers que não são de um projeto da lista, só com Ver logs, e as linguagens.",
+            ),
+            Block::Item(
+                "Ambientes de projetos",
+                "em Projetos, Criar ambiente reúne projetos já encontrados com um nome e uma ordem de início (Subir e Descer). Iniciar segue essa ordem, um projeto por vez, e só passa ao próximo quando o atual está rodando: o site respondeu, a porta abriu ou, num projeto sem porta, o processo continuou rodando por alguns segundos. Nesse caso, Detalhes do ambiente diz \"Processo em execução; prontidão do serviço não verificada.\". Cada projeto mostra as confirmações de sempre, uma de cada vez; se uma for cancelada ou um projeto falhar, os próximos não iniciam, e o cartão diz qual projeto parou a sequência. Parar só para os projetos que o ambiente iniciou nesta sessão do app, e diz quais antes de confirmar: o que já rodava antes continua rodando, assim como os bancos de dados preparados pelo app. Remover o ambiente não apaga projetos nem para nada. A busca de Projetos também encontra o ambiente pelo nome.",
             ),
             Block::Item(
                 "Busca",

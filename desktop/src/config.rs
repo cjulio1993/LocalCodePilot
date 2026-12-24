@@ -53,6 +53,20 @@ pub struct WorkspaceState {
     /// in states saved by Alpha 10 and earlier.
     #[serde(rename = "ultima_versao_vista")]
     pub last_seen_version: Option<String>,
+    /// "Ambientes de projetos" (T069): named groups of projects, started in their order.
+    /// Absent in states saved before the 1.0.
+    #[serde(rename = "ambientes_de_projetos")]
+    pub project_groups: Vec<ProjectGroup>,
+}
+
+/// An environment of projects (T069): its name and the projects in the order they start.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ProjectGroup {
+    #[serde(rename = "nome")]
+    pub name: String,
+    #[serde(rename = "projetos")]
+    pub projects: Vec<PathBuf>,
 }
 
 /// A recovery of the configuration files, kept so the notice can be read again after it is
@@ -131,6 +145,7 @@ impl Default for WorkspaceState {
             confirmed_commands: Vec::new(),
             config_recovery: None,
             last_seen_version: None,
+            project_groups: Vec::new(),
         }
     }
 }
@@ -597,6 +612,35 @@ mod tests {
         assert!(state.mask_saved_logs());
         assert_eq!(state.service("a").unwrap().logs, ["API_TOKEN=••••"]);
         assert!(!state.mask_saved_logs());
+    }
+
+    /// T069, CA-1: an environment keeps its name and order across a restart, and a state
+    /// saved before the 1.0 opens with none.
+    #[test]
+    fn project_groups_survive_a_restart_and_older_states_have_none() {
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = env::temp_dir().join(format!("localcodepilot-t069-{nonce}"));
+        let path = root.join(WORKSPACE_STATE_FILE);
+        let mut state = WorkspaceState::default();
+        state.project_groups.push(ProjectGroup {
+            name: "Loja".into(),
+            projects: vec![PathBuf::from("api"), PathBuf::from("web")],
+        });
+        save_workspace_state_to(&path, &state).unwrap();
+        let (loaded, _) = load_workspace_state_from(&path);
+        assert_eq!(loaded.project_groups, state.project_groups);
+        assert!(
+            fs::read_to_string(&path)
+                .unwrap()
+                .contains("ambientes_de_projetos")
+        );
+
+        let older: WorkspaceState = serde_json::from_str(r#"{"schema_version": 3}"#).unwrap();
+        assert!(older.project_groups.is_empty());
+        fs::remove_dir_all(root).unwrap();
     }
 
     /// R6: after a start and stop of a project that prints secrets, the

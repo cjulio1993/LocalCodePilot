@@ -208,6 +208,11 @@ impl MigrationState {
         }
     }
 
+    /// Its migrations are running now.
+    pub fn running(&self, project: &Path) -> bool {
+        self.jobs.get(project).is_some_and(|job| job.running)
+    }
+
     pub fn step(&self, project: &Path) -> Option<String> {
         self.jobs.get(project).map(|job| {
             if job.running {
