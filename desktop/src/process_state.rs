@@ -117,8 +117,26 @@ impl ManagedProcesses {
             && matches!(inspect_tcp_port(port), PortAvailability::Available)
     }
 
-    pub(super) fn has_active_processes(&self) -> bool {
-        self.running.values().any(|running| !running.finished)
+    /// Processes a new search must not touch: running, starting, or compiling (T075).
+    pub(super) fn active_ids(&self) -> HashSet<String> {
+        self.running
+            .iter()
+            .filter(|(_, running)| !running.finished)
+            .map(|(id, _)| id.clone())
+            .chain(self.builds.keys().cloned())
+            .collect()
+    }
+
+    /// Takes the processes of a new search without losing the active ones (T075): an active
+    /// process keeps its entry (state, PID, port) and stays even when the search no longer
+    /// finds it; the others come from the search, with their ports and failures forgotten.
+    pub(super) fn merge_rescan(&mut self, found: Vec<ProjectProcess>) {
+        let active = self.active_ids();
+        let merged = merge_processes(std::mem::take(&mut self.processes), found, &active);
+        self.processes = merged;
+        self.assigned_ports.retain(|id, _| active.contains(id));
+        self.port_conflicts.retain(|id, _| active.contains(id));
+        self.failures.retain(|id, _| active.contains(id));
     }
 
     pub(super) fn command_running(&self, id: &str) -> bool {
@@ -337,4 +355,26 @@ impl ProcessFailure {
 pub(super) struct PortTerminationRequest {
     pub(super) process_id: String,
     pub(super) conflict: PortConflict,
+}
+
+/// The processes after a new search (T075): `found` in its order, an active one keeping its
+/// previous entry, then the active ones the search no longer found, by id.
+pub(super) fn merge_processes(
+    previous: Vec<ProjectProcess>,
+    found: Vec<ProjectProcess>,
+    active: &HashSet<String>,
+) -> Vec<ProjectProcess> {
+    let mut previous = previous
+        .into_iter()
+        .filter(|process| active.contains(&process.id))
+        .map(|process| (process.id.clone(), process))
+        .collect::<HashMap<_, _>>();
+    let mut merged = found
+        .into_iter()
+        .map(|process| previous.remove(&process.id).unwrap_or(process))
+        .collect::<Vec<_>>();
+    let mut left = previous.into_values().collect::<Vec<_>>();
+    left.sort_by(|a, b| a.id.cmp(&b.id));
+    merged.extend(left);
+    merged
 }
