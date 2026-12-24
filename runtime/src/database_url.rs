@@ -117,6 +117,10 @@ pub(crate) fn parse(text: &str) -> Option<DatabaseUrl> {
         return Some(url);
     }
     let rest = rest.strip_prefix("//")?;
+    // Prisma and JDBC write SQL Server as `sqlserver://host:1433;database=shop;user=sa;…`.
+    if engine == DatabaseEngine::SqlServer && rest.contains(';') {
+        return Some(sql_server_settings(url, rest));
+    }
     let (rest, query) = match rest.split_once('?') {
         Some((before, query)) => (before, Some(query)),
         None => (rest, None),
@@ -169,6 +173,42 @@ pub(crate) fn parse(text: &str) -> Option<DatabaseUrl> {
     Some(url)
 }
 
+/// `host[:port];key=value;…`, the SQL Server form of Prisma and JDBC. Keys are not case
+/// sensitive and have the usual aliases (`initial catalog`, `uid`, `pwd`).
+fn sql_server_settings(mut url: DatabaseUrl, rest: &str) -> DatabaseUrl {
+    let mut parts = rest.split(';');
+    let address = parts.next().unwrap_or_default();
+    let (host, port) = match address.rsplit_once(':') {
+        Some((host, port)) => (host, port.parse::<u16>().ok().filter(|port| *port > 0)),
+        None => (address, DatabaseEngine::SqlServer.default_port()),
+    };
+    url.host = Some(percent_decode(host)).filter(|host| !host.is_empty());
+    url.port = port;
+    for part in parts {
+        let Some((key, value)) = part.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        let value = percent_decode(value.trim())
+            .trim_matches(['{', '}'])
+            .to_owned();
+        match key.to_ascii_lowercase().as_str() {
+            "database" | "initial catalog" => {
+                url.database = Some(value).filter(|database| !database.is_empty());
+            }
+            "user" | "username" | "uid" | "user id" => {
+                url.user = Some(value).filter(|user| !user.is_empty());
+            }
+            "password" | "pwd" => url.password = Some(value),
+            _ if changes_the_login(key) && !url.unsupported.iter().any(|name| name == key) => {
+                url.unsupported.push(key.to_owned());
+            }
+            _ => {}
+        }
+    }
+    url
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -219,6 +259,23 @@ mod tests {
             assert_eq!(url.port, port, "{text}");
         }
         assert!(parse("redis://localhost:6379").is_none());
+
+        // Prisma's SQL Server form.
+        let url = parse(
+            "sqlserver://127.0.0.1:14331;database=vendas;user=sa;password={Se;nha};encrypt=true",
+        )
+        .unwrap();
+        assert_eq!(url.engine, Some(DatabaseEngine::SqlServer));
+        assert_eq!(url.host.as_deref(), Some("127.0.0.1"));
+        assert_eq!(url.port, Some(14331));
+        assert_eq!(url.database.as_deref(), Some("vendas"));
+        assert_eq!(url.user.as_deref(), Some("sa"));
+        assert_eq!(url.unsupported, ["encrypt"]);
+        let url = parse("sqlserver://localhost;Initial Catalog=loja;UID=app;PWD=x").unwrap();
+        assert_eq!(url.port, Some(1433));
+        assert_eq!(url.database.as_deref(), Some("loja"));
+        assert_eq!(url.user.as_deref(), Some("app"));
+        assert_eq!(url.password.as_deref(), Some("x"));
         assert!(parse("not a url").is_none());
     }
 
