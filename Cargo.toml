@@ -15,7 +15,7 @@ localcodepilot-runtime = { path = "runtime" }
 eframe = { version = "0.38.0", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links", "wayland", "x11"] }
 rfd = "0.18.0"
 sysinfo = "0.40.3"
-egui-phosphor = "0.14"
+egui-phosphor = "0.15"
 serde_json = { version = "1", features = ["preserve_order"] }
 serde = { version = "1", features = ["derive"] }
 semver = "1"
