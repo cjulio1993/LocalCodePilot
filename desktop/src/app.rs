@@ -639,6 +639,10 @@ pub struct LocalCodePilot {
     command_draft: Option<command_ui::CommandDraft>,
     /// "Limpar histórico de logs?" is open.
     confirm_clear_history: bool,
+    /// "Fechar o LocalCodePilot?" is open: closing would stop running projects (#234).
+    close_asked: bool,
+    /// The person confirmed: the next close request goes through.
+    close_confirmed: bool,
     confirm_telemetry_deletion: bool,
 }
 
@@ -822,6 +826,8 @@ impl LocalCodePilot {
             languages: language_ui::LanguageState::default(),
             command_draft: None,
             confirm_clear_history: false,
+            close_asked: false,
+            close_confirmed: false,
             confirm_telemetry_deletion: false,
         }
     }
@@ -1397,6 +1403,69 @@ impl LocalCodePilot {
 }
 
 impl LocalCodePilot {
+    /// The projects that stop if the app closes now, by name, each once.
+    pub(super) fn projects_that_stop_on_close(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .managed
+            .processes
+            .iter()
+            .filter(|process| {
+                matches!(
+                    process.state,
+                    ProcessState::Starting | ProcessState::Running
+                )
+            })
+            .map(|process| process.project_name.clone())
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    /// Closing the window with projects running asks first, since they stop with the app
+    /// (#234). The restart of an update already asked.
+    fn close_confirmation(&mut self, root_ui: &mut egui::Ui) {
+        let ctx = root_ui.ctx().clone();
+        let requested = ctx.input(|input| input.viewport().close_requested());
+        if requested && !self.close_confirmed && self.update_session.restart_at.is_none() {
+            if self.projects_that_stop_on_close().is_empty() {
+                return;
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.close_asked = true;
+        }
+        if !self.close_asked {
+            return;
+        }
+        let names = self.projects_that_stop_on_close();
+        if names.is_empty() {
+            self.close_asked = false;
+            return;
+        }
+        let mut consequence = close_consequence(&names);
+        // "Parar" must not suggest the Compose services stop too: they do not.
+        if self.compose_containers_running() {
+            consequence.push_str(" Os containers do Compose continuarão rodando.");
+        }
+        let choice = components::Confirmation {
+            id: "close-app",
+            title: "Fechar o LocalCodePilot?",
+            consequence: &consequence,
+            confirm: "Parar projetos e fechar",
+            destructive: false,
+        }
+        .show(&ctx, |_| {});
+        match choice {
+            Some(components::Choice::Confirm) => {
+                self.close_asked = false;
+                self.close_confirmed = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Some(components::Choice::Cancel) => self.close_asked = false,
+            None => {}
+        }
+    }
+
     /// Registro de lentidão (T064): ends a step of the frame being drawn.
     fn mark(&mut self, step: &'static str) {
         if let Some(clock) = self.frame_clock.as_mut() {
@@ -1480,9 +1549,28 @@ impl eframe::App for LocalCodePilot {
         self.engine_start_confirmation(ui);
         self.migration_confirmation(ui);
         self.show_database_confirmation(ui);
+        self.close_confirmation(ui);
         self.show_notification(ui);
         self.mark("janelas");
         self.finish_frame_clock();
+    }
+}
+
+/// "O projeto loja vai parar ao fechar o LocalCodePilot.", up to three names, then how many
+/// more. Says nothing of "rodando": a project still starting stops too.
+pub(super) fn close_consequence(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [name] => format!("O projeto {name} vai parar ao fechar o LocalCodePilot."),
+        _ => {
+            let listed = if names.len() > 3 {
+                format!("{} e mais {}", names[..3].join(", "), names.len() - 3)
+            } else {
+                let (last, rest) = names.split_last().expect("two names or more");
+                format!("{} e {last}", rest.join(", "))
+            };
+            format!("Os projetos {listed} vão parar ao fechar o LocalCodePilot.")
+        }
     }
 }
 

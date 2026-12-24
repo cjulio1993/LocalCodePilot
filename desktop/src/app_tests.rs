@@ -1316,3 +1316,20 @@ fn a_new_search_keeps_the_projects_that_run() {
         ]
     );
 }
+
+#[test]
+fn closing_with_projects_running_names_them() {
+    let names = |list: &[&str]| list.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        super::close_consequence(&names(&["loja"])),
+        "O projeto loja vai parar ao fechar o LocalCodePilot."
+    );
+    assert_eq!(
+        super::close_consequence(&names(&["api", "loja"])),
+        "Os projetos api e loja vão parar ao fechar o LocalCodePilot."
+    );
+    assert_eq!(
+        super::close_consequence(&names(&["a", "b", "c", "d", "e"])),
+        "Os projetos a, b, c e mais 2 vão parar ao fechar o LocalCodePilot."
+    );
+}
