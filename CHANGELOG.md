@@ -24,6 +24,7 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ### Corrigido
 
+- **Iniciar** e **Reiniciar** de um único processo em **O que roda**, num projeto com banco de dados, passam pela mesma verificação do **Iniciar** do projeto: o banco precisa aceitar o login e as migrations pendentes são confirmadas antes. Antes, o processo chegava a **Rodando** com o banco parado.
 - Com dois projetos Laravel esperando a confirmação das migrations ao mesmo tempo, a pergunta do segundo apagava a do primeiro, que ficava parado sem aviso. Agora as confirmações aparecem uma de cada vez, e cada projeto continua em "Aguardando sua confirmação para rodar as migrations." até a sua.
 - Na primeira execução, projetos que compilam antes de rodar (Go, Rust, .NET, Java com Maven ou Gradle, Scala, Swift, entre outros) não são mais encerrados depois de 30 segundos: o app espera até 10 minutos e mostra "Preparando o projeto. A primeira execução pode levar alguns minutos.". Os demais servidores continuam esperando enquanto escrevem no log. Antes, a compilação era interrompida e o projeto ficava Com problema a cada tentativa.
 - Projetos Java e Kotlin criados pelo `gradle init` (com o build em `app/`) passam a iniciar com **Iniciar** (`gradlew :app:run`), e o Kotlin aplicado pelo catálogo de versões aparece como Kotlin. Antes, o app pedia para definir o comando de início, também em projetos Gradle de um módulo gerados no Windows. Com mais de uma aplicação entre os subprojetos, o app continua pedindo o comando e lista as aplicações em Detalhes técnicos.

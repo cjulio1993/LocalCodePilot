@@ -427,8 +427,42 @@ impl LocalCodePilot {
         true
     }
 
+    /// "Iniciar" of one process (O que roda, Terminal). In a project that uses a database,
+    /// the process goes through the same checks as the project's "Iniciar": the database
+    /// accepts the login and pending migrations are confirmed before it starts (P-3). Only
+    /// this process starts.
+    pub(super) fn start_one_process(&mut self, id: &str) {
+        let Some(project_path) = self
+            .managed
+            .processes
+            .iter()
+            .find(|process| process.id == id)
+            .map(|process| process.project_path.clone())
+        else {
+            self.start_process(id);
+            return;
+        };
+        if !one_process_needs_project_checks(&project_path) {
+            self.start_process(id);
+            return;
+        }
+        self.start_only.insert(project_path.clone(), id.to_owned());
+        self.start_project(&project_path);
+    }
+
+    /// The processes a start of the project covers: all of them, or the one process of a
+    /// pending "Iniciar" in O que roda.
+    fn processes_to_start(&self, project_path: &Path) -> Vec<String> {
+        processes_to_start(
+            &self.managed.processes,
+            project_path,
+            self.start_only.get(project_path),
+        )
+    }
+
     pub(super) fn start_project(&mut self, project_path: &Path) {
         if self.blocked_by_cancelled_preparation(project_path) {
+            self.start_only.remove(project_path);
             return;
         }
         self.database.cancelled.remove(project_path);
@@ -487,11 +521,7 @@ impl LocalCodePilot {
         }
         // Every new command of the project in one confirmation, before anything happens
         // (not even the SQLite file is created).
-        let pending = self.unconfirmed_commands(&project_process_ids(
-            &self.managed.processes,
-            project_path,
-            false,
-        ));
+        let pending = self.unconfirmed_commands(&self.processes_to_start(project_path));
         if self.ask_before_running(
             project_path,
             pending,
@@ -548,7 +578,8 @@ impl LocalCodePilot {
         if let migration_ui::MigrationGate::Waiting = self.migration_gate(project_path) {
             return;
         }
-        let process_ids = project_process_ids(&self.managed.processes, project_path, false);
+        let process_ids = self.processes_to_start(project_path);
+        self.start_only.remove(project_path);
         let pending_processes: Vec<_> = process_ids
             .iter()
             .filter_map(|id| {
@@ -621,9 +652,11 @@ impl LocalCodePilot {
         }
     }
 
+    /// The database may have stopped while the process ran: the start after the stop goes
+    /// through the same checks as Iniciar (P-3).
     pub(super) fn restart_process(&mut self, id: &str) {
         self.stop_process(id);
-        self.start_process(id);
+        self.start_one_process(id);
     }
 
     pub(super) fn request_port_owner_termination(&mut self, id: &str) {
@@ -1072,5 +1105,25 @@ impl LocalCodePilot {
                     .is_some_and(|running| !running.finished)
         });
         process_poll_delay(starting)
+    }
+}
+
+/// A process started alone goes through the project's checks when the project uses a
+/// database (its login and, in Laravel, the migrations): without them, a worker or server
+/// would reach Rodando with the database stopped (P-3).
+pub(super) fn one_process_needs_project_checks(project_path: &Path) -> bool {
+    !detect_database_requirements(project_path).is_empty()
+}
+
+/// The processes a start of the project covers: the one process of a pending "Iniciar" in
+/// O que roda, or all of them.
+pub(super) fn processes_to_start(
+    processes: &[ProjectProcess],
+    project_path: &Path,
+    only: Option<&String>,
+) -> Vec<String> {
+    match only {
+        Some(id) => vec![id.clone()],
+        None => project_process_ids(processes, project_path, false),
     }
 }

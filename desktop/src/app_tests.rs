@@ -1333,3 +1333,55 @@ fn closing_with_projects_running_names_them() {
         "Os projetos a, b, c e mais 2 vão parar ao fechar o LocalCodePilot."
     );
 }
+
+// P-3: "Iniciar" of one process in O que roda, in a project with a database, goes through the
+// project's checks and then starts only that process.
+#[test]
+fn one_process_of_a_project_with_a_database_waits_for_its_checks() {
+    use super::process_runtime::{one_process_needs_project_checks, processes_to_start};
+    let nonce = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let with_database = std::env::temp_dir().join(format!("localcodepilot-p3-db-{nonce}"));
+    let without = std::env::temp_dir().join(format!("localcodepilot-p3-plain-{nonce}"));
+    fs::create_dir_all(&with_database).unwrap();
+    fs::create_dir_all(&without).unwrap();
+    fs::write(with_database.join("artisan"), "<?php\n").unwrap();
+    fs::write(
+        with_database.join(".env"),
+        "DB_CONNECTION=mysql\nDB_HOST=127.0.0.1\nDB_PORT=3306\nDB_DATABASE=loja\nDB_USERNAME=root\nDB_PASSWORD=\n",
+    )
+    .unwrap();
+    fs::write(without.join("package.json"), "{}").unwrap();
+    assert!(one_process_needs_project_checks(&with_database));
+    assert!(!one_process_needs_project_checks(&without));
+
+    let process = |id: &str| ProjectProcess {
+        id: id.into(),
+        project_name: "loja".into(),
+        project_path: with_database.clone(),
+        working_directory: with_database.clone(),
+        name: id.into(),
+        program: "php".into(),
+        args: Vec::new(),
+        state: ProcessState::Stopped,
+        process_id: None,
+        exit_code: None,
+        expected_port: None,
+        port_override: None,
+        prepare: Vec::new(),
+    };
+    let processes = [process("servidor"), process("fila")];
+    let only = "fila".to_owned();
+    assert_eq!(
+        processes_to_start(&processes, &with_database, Some(&only)),
+        vec!["fila".to_owned()]
+    );
+    assert_eq!(
+        processes_to_start(&processes, &with_database, None),
+        vec!["servidor".to_owned(), "fila".to_owned()]
+    );
+    fs::remove_dir_all(with_database).unwrap();
+    fs::remove_dir_all(without).unwrap();
+}

@@ -1504,6 +1504,8 @@ impl LocalCodePilot {
             ProjectCardAction::Start(path) => {
                 // A note from the last start (a new data folder) is about that start only.
                 self.database.notes.remove(&path);
+                // The whole project, even after an unfinished start of one of its processes.
+                self.start_only.remove(&path);
                 self.start_project(&path);
             }
             ProjectCardAction::DatabaseFix(path, fix) => self.ask_database_fix(&path, fix),

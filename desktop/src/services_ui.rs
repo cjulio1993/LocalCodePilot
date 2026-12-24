@@ -1075,7 +1075,7 @@ impl LocalCodePilot {
             // No trailing space: the next section of the page adds its own (T052).
         }
         match action {
-            Some(ProcessAction::Start(id)) => self.start_process(&id),
+            Some(ProcessAction::Start(id)) => self.start_one_process(&id),
             Some(ProcessAction::Stop(id)) => self.stop_process(&id),
             Some(ProcessAction::Restart(id)) => self.restart_process(&id),
             Some(ProcessAction::ClearLogs(id)) => self.clear_process_logs(&id),
