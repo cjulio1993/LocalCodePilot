@@ -1473,8 +1473,16 @@ impl LocalCodePilot {
             ProjectCardAction::StopContainers(path) => {
                 self.touch_project(&path);
                 match self.card_container_stop(&path) {
-                    // Same confirmation as in Containers, with what the stop reaches.
-                    Some(command) => self.confirm_container_command(command),
+                    // Same confirmation as in Containers, with what the stop reaches; one
+                    // confirmation for every environment when more than one is up (T068).
+                    Some(stops) => {
+                        let name = self
+                            .projects
+                            .iter()
+                            .find(|project| project.path == path)
+                            .map_or_else(|| display_path(&path), |project| project.name.clone());
+                        self.request_card_stop(name, stops);
+                    }
                     None => self.choose_containers_to_stop(ctx, &path),
                 }
             }

@@ -1413,6 +1413,7 @@ impl LocalCodePilot {
             });
         // Cards and Containers both ask to confirm container actions.
         self.container_confirmation(&ctx);
+        self.stop_all_confirmation(&ctx);
         self.show_connection_form(&ctx);
         self.command_dialog(&ctx);
         self.migration_log_window(&ctx);
