@@ -3,7 +3,7 @@
 
 use super::*;
 use egui_phosphor::regular::{STOP, WARNING_CIRCLE};
-use localcodepilot_core::containers::{FolderKey, RuntimeContainer};
+use localcodepilot_core::containers::{FolderKey, RuntimeContainer, same_folder};
 
 #[path = "project_page_ui.rs"]
 mod project_page;
@@ -167,6 +167,7 @@ pub(super) struct ProjectSummary {
 /// docs/DETALHES-TECNICOS.md.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum DiagnosticRule {
+    ContainersFailed,
     Running,
     PreparationRunning,
     PreparationFailed,
@@ -190,7 +191,8 @@ pub(super) enum DiagnosticRule {
 impl DiagnosticRule {
     /// Every rule, in the order of evaluation.
     #[cfg(test)]
-    pub(super) const ALL: [Self; 18] = [
+    pub(super) const ALL: [Self; 19] = [
+        Self::ContainersFailed,
         Self::Running,
         Self::PreparationRunning,
         Self::PreparationFailed,
@@ -214,6 +216,7 @@ impl DiagnosticRule {
     /// The name shown after "Regra:".
     pub(super) fn name(self) -> &'static str {
         match self {
+            Self::ContainersFailed => "Containers não iniciaram",
             Self::Running => "Projeto rodando",
             Self::PreparationRunning => "Preparação em andamento",
             Self::PreparationFailed => "Preparação falhou",
@@ -260,7 +263,12 @@ pub(super) struct ProjectFacts<'a> {
     pub application_url: Option<&'a str>,
     pub http: Option<&'a HttpHealthStatus>,
     pub has_containers: bool,
+    /// Some service sits behind a Compose profile: Iniciar turns every profile on (T067).
+    pub container_profiles: bool,
     pub container_running: bool,
+    /// The environments of the project whose last Iniciar failed, as they are named in
+    /// O que roda (T067).
+    pub container_failed: Vec<String>,
     /// One environment up whose stop reaches a service and passes the Compose checks.
     pub container_stop_here: bool,
     pub container_url: Option<&'a str>,
@@ -321,6 +329,10 @@ pub(super) fn summarize_project(facts: &ProjectFacts<'_>) -> ProjectSummary {
 fn evidence(rule: DiagnosticRule, facts: &ProjectFacts<'_>) -> Vec<String> {
     let environment = facts.environment;
     match rule {
+        DiagnosticRule::ContainersFailed => vec![format!(
+            "O último Iniciar de containers falhou em: {}.",
+            facts.container_failed.join(", ")
+        )],
         DiagnosticRule::Running => [
             facts
                 .running
@@ -466,6 +478,50 @@ fn requirement_evidence(environment: &ProjectEnvironment) -> Vec<String> {
     lines
 }
 
+/// An environment as O que roda names it: "Pasta do projeto" or "frontend/".
+fn environment_label(project: &Path, folder: &Path) -> String {
+    let relative = folder
+        .strip_prefix(project)
+        .map(|relative| {
+            relative
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("/")
+        })
+        .unwrap_or_else(|_| {
+            folder
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        });
+    if relative.is_empty() {
+        "Pasta do projeto".to_owned()
+    } else {
+        format!("{relative}/")
+    }
+}
+
+/// "frontend/ não iniciou. Os demais ambientes continuam rodando." (T067)
+fn containers_failed_reason(failed: &[String], others_running: bool) -> String {
+    let names = match failed {
+        [] => String::new(),
+        [name] => name.clone(),
+        [rest @ .., last] => format!("{} e {last}", rest.join(", ")),
+    };
+    let verb = if failed.len() > 1 {
+        "não iniciaram"
+    } else {
+        "não iniciou"
+    };
+    let next = if others_running {
+        "Os demais ambientes continuam rodando."
+    } else {
+        "Veja os logs para encontrar a causa."
+    };
+    format!("{names} {verb}. {next}")
+}
+
 /// The rules in order: the first that holds decides.
 fn decide(facts: &ProjectFacts<'_>) -> ProjectSummary {
     let environment = facts.environment;
@@ -483,6 +539,21 @@ fn decide(facts: &ProjectFacts<'_>) -> ProjectSummary {
         rule,
         evidence: vec![],
     };
+    // An environment that did not start is a problem even while the others run (T067).
+    if facts.has_containers && !facts.container_failed.is_empty() {
+        let mut problem = summary(
+            DiagnosticRule::ContainersFailed,
+            ProjectState::Problem,
+            Some(containers_failed_reason(
+                &facts.container_failed,
+                facts.container_running,
+            )),
+            PrimaryAction::ViewLogs,
+        );
+        problem.uses_containers = true;
+        problem.stops_containers_here = facts.container_stop_here;
+        return problem;
+    }
     if facts.running || facts.container_running {
         let url = facts
             .application_url
@@ -662,7 +733,7 @@ fn decide(facts: &ProjectFacts<'_>) -> ProjectSummary {
         let mut stopped = summary(
             DiagnosticRule::ContainersOnly,
             ProjectState::Stopped,
-            Some("Roda com containers".into()),
+            Some(containers_reason(facts.container_profiles).into()),
             PrimaryAction::StartWithContainers,
         );
         stopped.uses_containers = true;
@@ -738,6 +809,19 @@ fn decide(facts: &ProjectFacts<'_>) -> ProjectSummary {
             },
         );
     }
+    // The language is not on this machine, but Compose runs the project: Iniciar goes through
+    // the containers instead of asking to install it (T067). Whoever works only with Docker
+    // never sees a language to install.
+    if facts.has_containers && language_missing(environment) {
+        let mut stopped = summary(
+            DiagnosticRule::ContainersOnly,
+            ProjectState::Stopped,
+            Some(containers_reason(facts.container_profiles).into()),
+            PrimaryAction::StartWithContainers,
+        );
+        stopped.uses_containers = true;
+        return stopped;
+    }
     let reason = environment
         .problem_details()
         .unwrap_or_else(|| "Requisitos pendentes".into());
@@ -778,6 +862,15 @@ fn decide(facts: &ProjectFacts<'_>) -> ProjectSummary {
         Some(reason),
         primary,
     )
+}
+
+/// Says that Iniciar also starts the services behind a profile (T067).
+fn containers_reason(profiles: bool) -> &'static str {
+    if profiles {
+        "Roda com containers, incluindo os perfis opcionais"
+    } else {
+        "Roda com containers"
+    }
 }
 
 fn language_missing(environment: &ProjectEnvironment) -> bool {
@@ -1125,7 +1218,20 @@ impl LocalCodePilot {
             application_url: application_url.as_deref(),
             http,
             has_containers: project.technologies.contains(&TechnologyKind::Containers),
+            container_profiles: overview
+                .projects
+                .iter()
+                .filter(|group| same_folder(group.root, &project.path))
+                .flat_map(|group| &group.environments)
+                .flat_map(|environment| &environment.project.services)
+                .any(|service| !service.profiles.is_empty()),
             container_running,
+            container_failed: self
+                .failed_container_starts()
+                .iter()
+                .filter(|folder| FolderKey::of(folder).is_within(&FolderKey::of(&project.path)))
+                .map(|folder| environment_label(&project.path, folder))
+                .collect(),
             container_stop_here: container_running
                 && self
                     .card_container_stop_in(overview, &project.path)
@@ -1302,7 +1408,7 @@ impl LocalCodePilot {
             }
             // Iniciar of a Compose project: the same checks as the environment's Iniciar.
             ProjectCardAction::StartContainers(path) => match self.card_container_start(&path) {
-                container_ui::CardStart::Run(command) => self.confirm_container_command(command),
+                container_ui::CardStart::Run(commands) => self.start_container_commands(commands),
                 container_ui::CardStart::StartEngine {
                     choices,
                     context,
@@ -2569,7 +2675,9 @@ mod tests {
             application_url: None,
             http: None,
             has_containers: false,
+            container_profiles: false,
             container_running: false,
+            container_failed: vec![],
             container_stop_here: false,
             container_url: None,
             languages: &[],
@@ -2579,6 +2687,61 @@ mod tests {
             database_note: None,
             migration_failed: false,
         }
+    }
+
+    #[test]
+    fn a_project_with_compose_starts_in_containers_when_its_language_is_missing() {
+        // PHP is not on the machine, but Compose runs the project: no install is asked (T067).
+        let missing = ProjectEnvironment {
+            command_count: 1,
+            missing_programs: vec!["php".into()],
+            ..ProjectEnvironment::default()
+        };
+        let mut with_compose = facts(&missing);
+        with_compose.has_containers = true;
+        let summary = summarize_project(&with_compose);
+        assert_eq!(summary.primary, PrimaryAction::StartWithContainers);
+        assert_eq!(summary.state, ProjectState::Stopped);
+        assert_eq!(summary.reason.as_deref(), Some("Roda com containers"));
+        with_compose.container_profiles = true;
+        assert_eq!(
+            summarize_project(&with_compose).reason.as_deref(),
+            Some("Roda com containers, incluindo os perfis opcionais")
+        );
+        // Without Compose, the language is still what the card asks for.
+        let summary = summarize_project(&facts(&missing));
+        assert_ne!(summary.primary, PrimaryAction::StartWithContainers);
+    }
+
+    #[test]
+    fn an_environment_that_did_not_start_is_a_problem_while_the_others_run() {
+        let environment = ready();
+        let mut partial = facts(&environment);
+        partial.has_containers = true;
+        partial.container_running = true;
+        partial.container_failed = vec!["frontend/".into()];
+        let summary = summarize_project(&partial);
+        assert_eq!(summary.rule, DiagnosticRule::ContainersFailed);
+        assert_eq!(summary.state, ProjectState::Problem);
+        assert_eq!(summary.primary, PrimaryAction::ViewLogs);
+        assert_eq!(
+            summary.reason.as_deref(),
+            Some("frontend/ não iniciou. Os demais ambientes continuam rodando.")
+        );
+        partial.container_running = false;
+        partial.container_failed = vec!["Pasta do projeto".into(), "frontend/".into()];
+        assert_eq!(
+            summarize_project(&partial).reason.as_deref(),
+            Some(
+                "Pasta do projeto e frontend/ não iniciaram. Veja os logs para encontrar a causa."
+            )
+        );
+        let root = std::env::temp_dir().join("loja");
+        assert_eq!(environment_label(&root, &root), "Pasta do projeto");
+        assert_eq!(
+            environment_label(&root, &root.join("frontend").join("admin")),
+            "frontend/admin/"
+        );
     }
 
     fn database(available: Option<bool>, outcome: Option<ConnectionOutcome>) -> DatabaseStatus {

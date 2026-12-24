@@ -112,11 +112,14 @@ pub fn detect_container_projects(root: &Path) -> Vec<ContainerProject> {
                 .filter(|file| file.is_file())
                 .collect(),
                 directory: directory.clone(),
-                base_images: vec![],
-                services: vec![],
-                warnings: vec![],
-                error: None,
+                ..ContainerProject::default()
             };
+            // `COMPOSE_FILE` in the folder's .env chooses the files, as Compose itself does.
+            if let Some(files) = compose_files_from_env(&directory) {
+                project.compose_file = files.first().cloned();
+                project.compose_overrides = files.iter().skip(1).cloned().collect();
+                project.compose_files_from_env = true;
+            }
             if let Some(dockerfile) = &project.dockerfile {
                 project.base_images = fs::read_to_string(dockerfile)
                     .map(|contents| languages::dockerfile_base_images(&contents))
@@ -130,6 +133,19 @@ pub fn detect_container_projects(root: &Path) -> Vec<ContainerProject> {
                     }
                     Err(error) => project.error = Some(error),
                 }
+                // The overrides add services, profiles, builds and mounts (T067).
+                for file in &project.compose_overrides {
+                    match parse_compose(file) {
+                        Ok((services, warnings)) => {
+                            merge_services(&mut project.services, services);
+                            project.warnings.extend(warnings);
+                        }
+                        Err(error) => project.warnings.push(format!(
+                            "{}: {error}",
+                            file.file_name().unwrap_or_default().to_string_lossy()
+                        )),
+                    }
+                }
                 if COMPOSE_FILES
                     .iter()
                     .filter(|name| directory.join(name).is_file())
@@ -141,7 +157,7 @@ pub fn detect_container_projects(root: &Path) -> Vec<ContainerProject> {
                     );
                 }
                 if !project.compose_overrides.is_empty() {
-                    project.warnings.push("Arquivo de override encontrado. A prévia mostra somente o manifesto principal; a validação e a execução enviam os arquivos ao Compose na ordem exibida.".into());
+                    project.warnings.push("Arquivo de override encontrado. A prévia junta os serviços dos arquivos; a validação e a execução enviam os arquivos ao Compose na ordem exibida.".into());
                 }
                 project.warnings.push("Prévia das declarações do arquivo: variáveis, perfis e referências externas não foram resolvidos. Valide a configuração efetiva com Compose antes de iniciar.".into());
             }
@@ -167,11 +183,158 @@ pub fn detect_container_projects(root: &Path) -> Vec<ContainerProject> {
             }
         }
     }
+    // A file that another Compose file includes is part of that environment, not one of its
+    // own: started alone, it would get a name of its own (T067).
+    let mut included = HashSet::new();
+    for project in &projects {
+        for file in project
+            .compose_file
+            .iter()
+            .chain(&project.compose_overrides)
+        {
+            collect_includes(file, 0, &mut included);
+        }
+    }
+    projects.retain(|project| {
+        project.compose_file.as_ref().is_none_or(|file| {
+            !included.contains(&fs::canonicalize(file).unwrap_or_else(|_| file.clone()))
+        })
+    });
     projects.sort_by(|a, b| a.directory.cmp(&b.directory));
     projects
 }
 
+/// The files a Compose file includes, and those they include in turn.
+fn collect_includes(file: &Path, depth: usize, out: &mut HashSet<std::path::PathBuf>) {
+    if depth > 4 {
+        return;
+    }
+    let Ok(contents) = fs::read_to_string(file) else {
+        return;
+    };
+    let Ok(document) = serde_yaml_ng::from_str::<Value>(contents.trim_start_matches('\u{feff}'))
+    else {
+        return;
+    };
+    let base = file.parent().unwrap_or(Path::new("."));
+    for path in included_files(&document) {
+        let target = base.join(path);
+        let resolved = fs::canonicalize(&target).unwrap_or_else(|_| target.clone());
+        if out.insert(resolved) {
+            collect_includes(&target, depth + 1, out);
+        }
+    }
+}
+
+/// The files `COMPOSE_FILE` names in the folder's .env, when they exist.
+fn compose_files_from_env(directory: &Path) -> Option<Vec<std::path::PathBuf>> {
+    let contents = fs::read_to_string(directory.join(".env")).ok()?;
+    let value = crate::database_connection::dotenv_value(&contents, "COMPOSE_FILE")?;
+    let separator = crate::database_connection::dotenv_value(&contents, "COMPOSE_PATH_SEPARATOR")
+        .unwrap_or_else(|| {
+            if cfg!(windows) {
+                ";".into()
+            } else {
+                ":".into()
+            }
+        });
+    let files: Vec<_> = value
+        .split(separator.as_str())
+        .map(str::trim)
+        .filter(|file| !file.is_empty())
+        .map(|file| directory.join(file))
+        .collect();
+    (!files.is_empty() && files.iter().all(|file| file.is_file())).then_some(files)
+}
+
+/// Adds the services of another file: a service already known takes its image, build,
+/// ports, profiles and mounts (T067).
+fn merge_services(services: &mut Vec<ContainerService>, extra: Vec<ContainerService>) {
+    for service in extra {
+        let Some(known) = services.iter_mut().find(|known| known.name == service.name) else {
+            services.push(service);
+            continue;
+        };
+        if service.image.is_some() {
+            known.image = service.image;
+        }
+        if service.builds_image {
+            known.builds_image = true;
+            known.build_context = service.build_context;
+            known.build_key = service.build_key;
+        }
+        for port in service.ports {
+            if !known.ports.contains(&port) {
+                known.ports.push(port);
+            }
+        }
+        for profile in service.profiles {
+            if !known.profiles.contains(&profile) {
+                known.profiles.push(profile);
+            }
+        }
+        known.binds.extend(service.binds);
+    }
+    services.sort_by(|a, b| a.name.cmp(&b.name));
+}
+
 fn parse_compose(file: &Path) -> Result<(Vec<ContainerService>, Vec<String>), String> {
+    parse_compose_at(file, 0)
+}
+
+/// `include:` entries, as paths relative to the including file.
+fn included_files(document: &Value) -> Vec<String> {
+    let Some(entries) = document.get("include").and_then(Value::as_sequence) else {
+        return Vec::new();
+    };
+    let mut files = Vec::new();
+    for entry in entries {
+        match entry {
+            Value::String(path) => files.push(path.clone()),
+            other => match other.get("path") {
+                Some(Value::String(path)) => files.push(path.clone()),
+                Some(Value::Sequence(paths)) => {
+                    files.extend(paths.iter().filter_map(Value::as_str).map(str::to_owned));
+                }
+                _ => {}
+            },
+        }
+    }
+    files
+}
+
+/// A folder of the machine, as a path relative to `base` or absolute; variables are left out.
+fn host_folder(base: &Path, value: &str) -> Option<std::path::PathBuf> {
+    let value = value.trim();
+    if value.is_empty() || value.contains('$') {
+        return None;
+    }
+    let path = Path::new(value);
+    if value.starts_with('.') || path.is_absolute() {
+        Some(base.join(path))
+    } else {
+        None
+    }
+}
+
+/// The host side of a short volume (`./src:/app:ro`); a Windows drive letter is kept.
+fn short_volume_source(volume: &str) -> &str {
+    let bytes = volume.as_bytes();
+    let start = if bytes.len() > 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
+        2
+    } else {
+        0
+    };
+    match volume[start..].find(':') {
+        Some(index) => &volume[..start + index],
+        None => volume,
+    }
+}
+
+fn parse_compose_at(
+    file: &Path,
+    depth: usize,
+) -> Result<(Vec<ContainerService>, Vec<String>), String> {
     if fs::metadata(file)
         .map_err(|_| "Não foi possível ler o manifesto Compose")?
         .len()
@@ -194,13 +357,33 @@ fn parse_compose(file: &Path) -> Result<(Vec<ContainerService>, Vec<String>), St
             },
         )
     })?;
-    let services = document.get("services").and_then(Value::as_mapping)
-        .filter(|services| !services.is_empty())
-        .ok_or("Nenhum mapa services válido no arquivo base. Serviços externos não são resolvidos nesta prévia.")?;
+    let base = file.parent().unwrap_or(Path::new("."));
     let mut warnings = Vec::new();
-    if document.get("include").is_some() {
-        warnings.push("Arquivos include não foram carregados nesta prévia.".into());
+    // `include:` brings the services of other files, each read from its own folder (T067).
+    let mut included = Vec::new();
+    for path in included_files(&document) {
+        let target = base.join(&path);
+        let parsed = if depth < 4 {
+            parse_compose_at(&target, depth + 1)
+        } else {
+            Err("include aninhado demais".into())
+        };
+        match parsed {
+            Ok((services, more)) => {
+                merge_services(&mut included, services);
+                warnings.extend(more);
+            }
+            Err(error) => warnings.push(format!(
+                "O arquivo include {path} não foi carregado nesta prévia: {error}."
+            )),
+        }
     }
+    let empty = serde_yaml_ng::Mapping::new();
+    let services = match document.get("services").and_then(Value::as_mapping) {
+        Some(services) if !services.is_empty() => services,
+        _ if !included.is_empty() => &empty,
+        _ => return Err("Nenhum mapa services válido no arquivo base. Serviços externos não são resolvidos nesta prévia.".into()),
+    };
     let mut result = Vec::new();
     for (name, service) in services {
         let name = name
@@ -231,19 +414,94 @@ fn parse_compose(file: &Path) -> Result<(Vec<ContainerService>, Vec<String>), St
                     .collect()
             })
             .unwrap_or_default();
+        let build = service.get("build");
+        let (context, dockerfile, args) = match build {
+            Some(Value::String(context)) => (Some(context.clone()), None, String::new()),
+            Some(build) => {
+                let args = match build.get("args") {
+                    Some(Value::Mapping(map)) => {
+                        let mut pairs: Vec<String> = map
+                            .iter()
+                            .map(|(key, value)| {
+                                format!(
+                                    "{}={}",
+                                    key.as_str().unwrap_or_default(),
+                                    scalar(value).unwrap_or_default()
+                                )
+                            })
+                            .collect();
+                        pairs.sort();
+                        pairs.join(",")
+                    }
+                    Some(Value::Sequence(items)) => {
+                        let mut pairs: Vec<String> = items.iter().filter_map(scalar).collect();
+                        pairs.sort();
+                        pairs.join(",")
+                    }
+                    _ => String::new(),
+                };
+                (
+                    Some(
+                        build
+                            .get("context")
+                            .and_then(Value::as_str)
+                            .unwrap_or(".")
+                            .to_owned(),
+                    ),
+                    build
+                        .get("dockerfile")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                    args,
+                )
+            }
+            None => (None, None, String::new()),
+        };
+        let build_context = context
+            .as_deref()
+            .and_then(|context| host_folder(base, context).or_else(|| Some(base.join(context))));
+        let build_key = build_context.as_ref().map(|context| {
+            format!(
+                "{}|{}|{args}",
+                context.display(),
+                dockerfile.as_deref().unwrap_or("Dockerfile")
+            )
+        });
+        let binds = service
+            .get("volumes")
+            .and_then(Value::as_sequence)
+            .map(|volumes| {
+                volumes
+                    .iter()
+                    .filter_map(|volume| match volume {
+                        Value::String(short) => host_folder(base, short_volume_source(short)),
+                        long => long
+                            .get("source")
+                            .and_then(Value::as_str)
+                            .filter(|_| {
+                                long.get("type").and_then(Value::as_str).unwrap_or("bind") == "bind"
+                            })
+                            .and_then(|source| host_folder(base, source)),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         result.push(ContainerService {
             name: name.into(),
             image: service
                 .get("image")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
-            builds_image: service.get("build").is_some(),
+            builds_image: build.is_some(),
             ports,
             profiles,
+            build_context,
+            build_key,
+            binds,
         });
     }
-    result.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok((result, warnings))
+    merge_services(&mut included, result);
+    Ok((included, warnings))
 }
 
 fn scalar(value: &Value) -> Option<String> {
@@ -274,6 +532,76 @@ fn port_label(value: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_included_files_builds_mounts_and_profiles() {
+        let root = fixture("monorepo");
+        fs::create_dir_all(root.join("modulos").join("pedidos")).unwrap();
+        fs::write(
+            root.join("compose.yaml"),
+            "include:\n  - modulos/pedidos/compose.yaml\nservices:\n  api:\n    build:\n      context: .\n      dockerfile: docker/Dockerfile\n      args:\n        SERVICE: api\n    profiles: [services]\n  worker:\n    build:\n      context: .\n      dockerfile: docker/Dockerfile\n      args: [SERVICE=api]\n    volumes: ['./services/api:/var/www', 'dados:/data']\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("modulos").join("pedidos").join("compose.yaml"),
+            "services:\n  pedidos:\n    build: .\n",
+        )
+        .unwrap();
+        let projects = detect_container_projects(&root);
+        // The included file is part of the root environment, not one of its own.
+        assert_eq!(projects.len(), 1, "{projects:?}");
+        let services = &projects[0].services;
+        let names: Vec<_> = services
+            .iter()
+            .map(|service| service.name.as_str())
+            .collect();
+        assert_eq!(names, ["api", "pedidos", "worker"]);
+        let api = &services[0];
+        let worker = &services[2];
+        assert_eq!(api.profiles, ["services"]);
+        assert_eq!(
+            api.build_key, worker.build_key,
+            "same image for the API and its worker"
+        );
+        assert_eq!(worker.binds, [root.join("./services/api")]);
+        assert_eq!(
+            services[1].build_context,
+            Some(root.join("modulos").join("pedidos").join("."))
+        );
+        assert!(projects[0].error.is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn compose_file_in_dotenv_chooses_the_files() {
+        let root = fixture("compose-file-env");
+        fs::write(
+            root.join("compose.yaml"),
+            "services:\n  app:\n    image: busybox\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("compose.dev.yaml"),
+            "services:\n  tools:\n    image: busybox\n",
+        )
+        .unwrap();
+        let separator = if cfg!(windows) { ";" } else { ":" };
+        fs::write(
+            root.join(".env"),
+            format!("COMPOSE_FILE=compose.yaml{separator}compose.dev.yaml\n"),
+        )
+        .unwrap();
+        let projects = detect_container_projects(&root);
+        assert!(projects[0].compose_files_from_env);
+        assert!(projects[0].compose_file_arguments().is_empty());
+        let names: Vec<_> = projects[0]
+            .services
+            .iter()
+            .map(|service| service.name.as_str())
+            .collect();
+        assert_eq!(names, ["app", "tools"]);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn classifies_container_projects_and_retains_native_stack() {

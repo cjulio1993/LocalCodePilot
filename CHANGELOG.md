@@ -6,8 +6,23 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ## [Não publicado]
 
+### Alterado
+
+- **Iniciar** de um projeto com Compose sobe todos os serviços, inclusive os que ficam atrás de um perfil (`profiles`): antes, um `compose up` sem perfil deixava esses serviços parados. Quando há perfis, o Resumo diz "Roda com containers, incluindo os perfis opcionais".
+- Com mais de um arquivo Compose no mesmo projeto (por exemplo, um na raiz e outro no frontend), **Iniciar** sobe um depois do outro, em vez de mandar você para a página do projeto.
+- **Iniciar** containers roda sem a janela de confirmação. A proteção contra conflito de nomes do Compose continua sendo conferida antes de executar; **Parar** continua mostrando o que será parado.
+- Se um serviço cair logo depois de iniciar (o banco dele ainda estava subindo, por exemplo), o app confere os containers alguns segundos depois e tenta de novo uma vez, só com os serviços que caíram. Se caírem de novo, o app diz quais pararam e onde ver os logs.
+- Um **Iniciar** clicado enquanto outro comando de containers está em andamento espera a vez, em vez de interromper o que estava rodando.
+- Se um ambiente de um projeto com vários Compose não inicia, o Resumo mostra **Com problema** e diz qual ambiente falhou (por exemplo, "frontend/ não iniciou. Os demais ambientes continuam rodando."), em vez de **Rodando**.
+- Erros do Docker que uma nova tentativa não resolve (porta já em uso, falta de endereços para criar redes) são explicados em linguagem simples, sem repetir o comando à toa; o erro original e o próximo passo técnico ficam nos logs.
+- Num monorepo em que o Compose faz o build das pastas dos serviços (ou as monta no container), essas pastas não viram comandos para rodar na máquina: o projeto inicia pelos containers. E, num projeto com Compose cuja linguagem não está instalada, **Iniciar** usa os containers em vez de pedir para instalá-la.
+
 ### Corrigido
 
+- Arquivos Compose com `include:` deixam de aparecer com erro: os serviços incluídos são lidos, e um arquivo incluído não vira um ambiente à parte.
+- `COMPOSE_FILE` no `.env` da pasta é respeitado: o app deixa o Compose escolher os arquivos, como no terminal.
+- O override (`compose.override.yaml`) também entra na lista de serviços, perfis e builds.
+- Um projeto sem Git com módulos em subpastas, cada um com o seu Compose que faz build, passa a ser reconhecido como projeto de containers.
 - A busca e a lista de Projetos continuam respondendo com milhares de projetos.
 - A **Ajuda**, a lista de **Projetos** e a **página de um projeto** respondem rápido com muitos projetos e ambientes Compose; antes, a janela podia ficar sem responder.
   - Na Ajuda, a contagem de projetos com problema refazia o agrupamento dos containers uma vez para cada projeto, a cada quadro. Num teste local com 240 projetos e 150 ambientes, um quadro levava 17,8 s; agora, menos de 30 ms.
