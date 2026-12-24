@@ -3154,6 +3154,10 @@ fn run_sql_prepare_job(
     )
 }
 
+/// The card of a project whose user or database the app creates on its own server at Iniciar.
+pub(super) const APP_CREATES_ACCESS: &str =
+    "Pronto para iniciar. Iniciar cria o banco deste projeto no servidor do LocalCodePilot.";
+
 /// A project's database, as the last check of the project saw it.
 #[derive(Debug, Clone)]
 pub(super) struct DatabaseStatus {
@@ -3240,8 +3244,21 @@ impl DatabaseStatus {
         ))
     }
 
+    /// The app's own server does not have this project's user or database yet: Iniciar
+    /// creates them (the second project on the same server), so it is not a problem.
+    pub(super) fn app_creates_access(&self) -> bool {
+        self.managed.is_some()
+            && matches!(
+                self.connection.as_ref().map(|test| &test.outcome),
+                Some(ConnectionOutcome::AccessDenied | ConnectionOutcome::DatabaseMissing)
+            )
+    }
+
     /// The server answered but did not let the project in: "Com problema", with the reason.
     pub(super) fn rejection(&self) -> Option<String> {
+        if self.app_creates_access() {
+            return None;
+        }
         let test = self.connection.as_ref()?;
         match &test.outcome {
             // What happened and what it means for the project (T039.01, CA-1).
@@ -3278,6 +3295,7 @@ impl DatabaseStatus {
         }
         match self.connection.as_ref().map(|test| &test.outcome) {
             Some(ConnectionOutcome::Connected) => "Banco de dados conectado.".into(),
+            _ if self.app_creates_access() => APP_CREATES_ACCESS.into(),
             Some(ConnectionOutcome::AccessDenied | ConnectionOutcome::DatabaseMissing) => {
                 self.rejection().unwrap_or_default()
             }

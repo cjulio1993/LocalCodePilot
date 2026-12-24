@@ -804,10 +804,19 @@ fn decide(facts: &ProjectFacts<'_>) -> ProjectSummary {
             .iter()
             .any(|database| database.not_running() || database.rejection().is_some())
     {
+        // The second project on the app's own server: Iniciar creates its user and database.
+        let creates_access = environment
+            .databases
+            .iter()
+            .any(DatabaseStatus::app_creates_access);
         return summary(
             DiagnosticRule::Ready,
             ProjectState::Stopped,
-            Some("Pronto para iniciar.".into()),
+            Some(if creates_access {
+                database_ui::APP_CREATES_ACCESS.into()
+            } else {
+                "Pronto para iniciar.".into()
+            }),
             PrimaryAction::Start,
         );
     }
@@ -2943,6 +2952,31 @@ mod tests {
                 "O banco respondeu, mas o banco de dados loja não foi encontrado. Confira a configuração de conexão."
             )
         );
+    }
+
+    #[test]
+    fn a_new_project_on_the_apps_own_server_can_start_and_get_its_access() {
+        // MySQL 9 refuses a user it does not have yet; on the app's server Iniciar creates it.
+        for outcome in [
+            ConnectionOutcome::AccessDenied,
+            ConnectionOutcome::DatabaseMissing,
+        ] {
+            let mut status = database(Some(true), Some(outcome));
+            status.managed = Some(database_ui::ManagedInfo {
+                id: "mysql-3306".into(),
+                running: true,
+                summary: String::new(),
+            });
+            assert_eq!(status.rejection(), None);
+            assert_eq!(status.card_state(None), database_ui::APP_CREATES_ACCESS);
+            let summary = summarize_project(&facts(&with_database(status)));
+            assert_eq!(summary.state, ProjectState::Stopped);
+            assert_eq!(summary.primary, PrimaryAction::Start);
+            assert_eq!(
+                summary.reason.as_deref(),
+                Some(database_ui::APP_CREATES_ACCESS)
+            );
+        }
     }
 
     #[test]
