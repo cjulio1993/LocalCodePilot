@@ -196,7 +196,10 @@ pub fn guard_environment_action(
     safety: &ComposeSafety,
     directory: &Path,
 ) -> Result<(), BlockedAction> {
-    if !matches!(action, ContainerAction::Start | ContainerAction::Stop) {
+    if !matches!(
+        action,
+        ContainerAction::Start | ContainerAction::Stop | ContainerAction::Rebuild
+    ) {
         return Ok(());
     }
     match safety {
