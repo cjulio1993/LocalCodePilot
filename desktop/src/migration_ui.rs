@@ -174,7 +174,9 @@ pub(super) struct MigrationRequest {
 #[derive(Default)]
 pub(super) struct MigrationState {
     jobs: HashMap<PathBuf, MigrationJob>,
-    pub confirmation: Option<MigrationRequest>,
+    /// Confirmations waiting, shown one at a time: a second project never replaces the first
+    /// one's question (T077).
+    pub confirmations: VecDeque<MigrationRequest>,
     /// Checked or migrated for the start in progress: the next pass starts the project.
     cleared: HashSet<PathBuf>,
     /// The last run failed: the card shows it until the next "Iniciar".
@@ -188,9 +190,22 @@ pub(super) struct MigrationState {
 impl MigrationState {
     /// The confirmation for this project is open: the start waits for it (T052, CA-1).
     pub fn awaiting(&self, project: &Path) -> bool {
-        self.confirmation
-            .as_ref()
-            .is_some_and(|request| request.project == project)
+        self.confirmations
+            .iter()
+            .any(|request| request.project == project)
+    }
+
+    /// Queues the question for `request.project`; a new one for the same project replaces its
+    /// old one in place.
+    pub fn ask(&mut self, request: MigrationRequest) {
+        match self
+            .confirmations
+            .iter_mut()
+            .find(|queued| queued.project == request.project)
+        {
+            Some(queued) => *queued = request,
+            None => self.confirmations.push_back(request),
+        }
     }
 
     pub fn step(&self, project: &Path) -> Option<String> {
@@ -378,7 +393,7 @@ impl LocalCodePilot {
                                     .unwrap_or_default();
                                 if let Some(target) = self.migration_targets.get(&project).cloned()
                                 {
-                                    self.migrations.confirmation = Some(MigrationRequest {
+                                    self.migrations.ask(MigrationRequest {
                                         project: project.clone(),
                                         name,
                                         target,
@@ -467,7 +482,7 @@ impl LocalCodePilot {
     }
 
     pub(super) fn migration_confirmation(&mut self, root_ui: &mut egui::Ui) {
-        let Some(request) = self.migrations.confirmation.take() else {
+        let Some(request) = self.migrations.confirmations.pop_front() else {
             return;
         };
         let mut open = true;
@@ -546,7 +561,7 @@ impl LocalCodePilot {
         if confirm {
             self.run_migrations(&request.project, root_ui.ctx());
         } else if !cancel && open {
-            self.migrations.confirmation = Some(request);
+            self.migrations.confirmations.push_front(request);
         } else {
             // Cancelar, Esc or the window's X: the database stays on, nothing of the project
             // started, and the card says so until the next "Iniciar" (T052, CA-3).
@@ -591,6 +606,36 @@ impl LocalCodePilot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn request(project: &str, pending: &str) -> MigrationRequest {
+        MigrationRequest {
+            project: PathBuf::from(project),
+            name: project.to_owned(),
+            target: MigrationTarget {
+                destination: "MySQL em 127.0.0.1:3306".to_owned(),
+            },
+            pending: vec![pending.to_owned()],
+        }
+    }
+
+    #[test]
+    fn a_second_project_waits_its_turn_without_dropping_the_first() {
+        let mut state = MigrationState::default();
+        state.ask(request("loja", "a"));
+        state.ask(request("api", "b"));
+        assert!(state.awaiting(Path::new("loja")));
+        assert!(state.awaiting(Path::new("api")));
+        // A new check of the same project replaces its question, in its place.
+        state.ask(request("loja", "c"));
+        assert_eq!(state.confirmations.len(), 2);
+        let first = state.confirmations.pop_front().expect("loja first");
+        assert_eq!(
+            (first.name.as_str(), first.pending[0].as_str()),
+            ("loja", "c")
+        );
+        assert!(!state.awaiting(Path::new("loja")));
+        assert!(state.awaiting(Path::new("api")));
+    }
 
     const LARAVEL_11: &str = "
   Migration name .................................................................... Batch / Status
