@@ -263,7 +263,15 @@ impl LocalCodePilot {
                 self.managed.processes[index].state = ProcessState::Failed;
                 self.managed.processes[index].process_id = None;
                 self.managed.processes[index].exit_code = None;
-                self.notify(port_conflict_message(&process.name, &conflict));
+                let holder = self
+                    .managed
+                    .confirmed_port_holder(conflict.owner.as_ref(), &process.project_path)
+                    .map(|holder| holder.project_name.clone());
+                self.notify(port_conflict_message(
+                    &process.name,
+                    &conflict,
+                    holder.as_deref(),
+                ));
                 self.managed.port_conflicts.insert(id.to_owned(), conflict);
                 self.record_process_history(id);
                 return;
@@ -587,9 +595,13 @@ impl LocalCodePilot {
         }
         if let Some((process_name, conflict)) = first_conflict {
             self.show_project_page(project_path.to_path_buf());
+            let holder = self
+                .managed
+                .confirmed_port_holder(conflict.owner.as_ref(), project_path)
+                .map(|holder| holder.project_name.clone());
             self.notify(format!(
                 "O ambiente não foi iniciado. {}",
-                port_conflict_message(&process_name, &conflict)
+                port_conflict_message(&process_name, &conflict, holder.as_deref())
             ));
             return;
         }
@@ -656,7 +668,7 @@ impl LocalCodePilot {
                 self.managed
                     .port_conflicts
                     .insert(request.process_id.clone(), conflict.clone());
-                self.notify(port_conflict_message("O serviço", &conflict));
+                self.notify(port_conflict_message("O serviço", &conflict, None));
             }
             PortAvailability::Occupied { .. } => match terminate_process_tree(owner.process_id) {
                 Ok(()) => {
@@ -673,6 +685,7 @@ impl LocalCodePilot {
     }
 
     pub(super) fn poll_processes(&mut self, ctx: &egui::Context) {
+        self.managed.confirm_port_holders();
         let process_states: HashMap<_, _> = self
             .managed
             .processes

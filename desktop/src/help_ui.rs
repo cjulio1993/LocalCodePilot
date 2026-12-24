@@ -145,7 +145,7 @@ const SECTIONS: &[HelpSection] = &[
                 "porta-ocupada",
                 &Block::Item(
                     "Porta ocupada",
-                    "o projeto avisa quando outro programa está usando a porta dele. Qual programa é aparece em Detalhes técnicos e em Ver logs; confira antes de alterar a configuração.",
+                    "o projeto avisa quando outro programa está usando a porta dele; se for outro projeto iniciado pelo app, ele diz qual. Qual programa é aparece em Detalhes técnicos e em Ver logs; confira antes de alterar a configuração.",
                 ),
             ),
             Block::Anchor(
