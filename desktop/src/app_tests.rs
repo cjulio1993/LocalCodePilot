@@ -1385,3 +1385,11 @@ fn one_process_of_a_project_with_a_database_waits_for_its_checks() {
     fs::remove_dir_all(with_database).unwrap();
     fs::remove_dir_all(without).unwrap();
 }
+
+#[test]
+fn r_with_a_temporary_folder_with_spaces_says_what_to_do() {
+    let suggestion =
+        process_error_suggestion(&["Erro fatal: 'R_TempDir' contains space".into()], false)
+            .expect("a suggestion");
+    assert!(suggestion.starts_with("O R não conseguiu usar uma pasta temporária sem espaços."));
+}

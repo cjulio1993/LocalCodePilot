@@ -310,6 +310,11 @@ impl LocalCodePilot {
                         selected.value()
                     ));
                 }
+                if let Some(problem) =
+                    localcodepilot_platform::toolchains::setup_problem(&process.program)
+                {
+                    logs.push_back(format!("[LocalCodePilot] {problem}"));
+                }
                 let now = Instant::now();
                 self.managed.running.insert(
                     id.to_owned(),
