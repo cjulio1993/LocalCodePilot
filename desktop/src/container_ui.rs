@@ -696,6 +696,21 @@ enum ContainerRefresh {
 }
 
 impl ContainerState {
+    /// A confirmation, a command or a queued command of containers is open or running
+    /// (T069: an environment waits before its next Compose project).
+    pub(super) fn busy(&self) -> bool {
+        self.confirmation.is_some()
+            || self.volume_confirmation.is_some()
+            // The session outlives its command (logs and result stay): only a running one.
+            || self
+                .execution
+                .as_ref()
+                .is_some_and(|session| session.execution.is_some())
+            || !self.queue.is_empty()
+            || self.stop_all.is_some()
+            || self.start_check.is_some()
+    }
+
     /// A check of the engines and files is running (Ambiente shows it, T037.05).
     pub(super) fn checking(&self) -> bool {
         self.pending.is_some()
@@ -3650,6 +3665,30 @@ impl LocalCodePilot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_finished_command_does_not_keep_the_containers_busy() {
+        // T069: an environment waits for free containers before its next Compose stop;
+        // the result panel of a finished command must not hold it forever.
+        let mut state = ContainerState::default();
+        assert!(!state.busy());
+        state.execution = Some(ContainerSession {
+            command: ContainerCommand {
+                action: ContainerAction::Stop,
+                label: "Parar",
+                program: "docker",
+                args: vec!["compose".into(), "stop".into()],
+                working_directory: std::env::temp_dir().join("loja"),
+            },
+            execution: None,
+            logs: std::collections::VecDeque::new(),
+            outcome: Some(ContainerExecutionOutcome::Succeeded),
+            shown: true,
+            done_message: None,
+            retried: false,
+        });
+        assert!(!state.busy());
+    }
 
     #[test]
     fn a_start_runs_at_once_and_a_stop_asks_first() {

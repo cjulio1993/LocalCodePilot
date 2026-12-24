@@ -1694,6 +1694,7 @@ impl LocalCodePilot {
             self.workspace_dirty = true;
         }
         ui.add_space(10.0);
+        self.project_groups_section(ui);
 
         let visible = summaries
             .iter()

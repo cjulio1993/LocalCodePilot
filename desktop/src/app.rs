@@ -42,6 +42,10 @@ mod process_state;
 #[path = "process_support.rs"]
 mod process_support;
 use process_support::*;
+#[path = "project_groups.rs"]
+mod project_groups;
+#[path = "project_groups_ui.rs"]
+mod project_groups_ui;
 #[path = "project_ui.rs"]
 mod project_ui;
 use process_state::{
@@ -604,6 +608,9 @@ pub struct LocalCodePilot {
     /// Start confirmations waiting, shown one at a time: a second project never replaces the
     /// first one's question.
     command_confirmations: std::collections::VecDeque<command_trust::CommandConfirmation>,
+    /// "Ambientes de projetos" being started, by name (T069).
+    group_runs: HashMap<String, project_groups::GroupRun>,
+    group_windows: project_groups_ui::GroupWindows,
     environment_path: Option<OsString>,
     laravel_migration: Option<LaravelMigration>,
     logo_texture: egui::TextureHandle,
@@ -791,6 +798,8 @@ impl LocalCodePilot {
             environment_plan_request: None,
             environment_plan_confirmation: None,
             command_confirmations: Default::default(),
+            group_runs: HashMap::new(),
+            group_windows: Default::default(),
             environment_path,
             laravel_migration: None,
             logo_texture,
@@ -1555,6 +1564,8 @@ impl eframe::App for LocalCodePilot {
         self.show_environment_plan_confirmation(ui);
         self.show_whats_new(ui);
         self.show_command_confirmation(ui);
+        self.advance_group_runs(&ui.ctx().clone());
+        self.show_group_windows(ui);
         self.show_dependency_terminal(ui);
         self.show_laravel_migration(ui);
         self.show_port_termination_confirmation(ui);
