@@ -1393,3 +1393,37 @@ fn r_with_a_temporary_folder_with_spaces_says_what_to_do() {
             .expect("a suggestion");
     assert!(suggestion.starts_with("O R não conseguiu usar uma pasta temporária sem espaços."));
 }
+
+#[test]
+fn a_folder_too_long_for_windows_says_to_move_the_project() {
+    let invalid = || std::io::Error::from_raw_os_error(267);
+    let long = PathBuf::from(format!(r"C:\dev\{}\app", "pasta-longa-".repeat(22)));
+    let short = PathBuf::from(r"C:\dev\app");
+    let long_error = super::spawn_error(&invalid(), &long);
+    assert!(long_error.contains("caracteres)"));
+    // The same code with a short folder (one that does not exist, say) keeps its own text.
+    let short_error = super::spawn_error(&invalid(), &short);
+    assert!(!short_error.contains("caracteres)"));
+    let error = format!("Não foi possível executar python -m venv .venv: {long_error}");
+    assert_eq!(
+        dependency_error_suggestion("", &error),
+        super::PATH_TOO_LONG
+    );
+    assert_ne!(
+        dependency_error_suggestion("", &format!("Não foi possível executar x: {short_error}")),
+        super::PATH_TOO_LONG
+    );
+    assert_eq!(
+        super::ProcessFailure::SpawnFailed(long_error).sentence(),
+        super::PATH_TOO_LONG
+    );
+    assert_eq!(
+        super::ProcessFailure::SpawnFailed(short_error).sentence(),
+        "Não foi possível iniciar o processo."
+    );
+    // Other errors keep their own text.
+    assert_eq!(
+        super::ProcessFailure::SpawnFailed("Acesso negado. (os error 5)".into()).sentence(),
+        "Não foi possível iniciar o processo."
+    );
+}

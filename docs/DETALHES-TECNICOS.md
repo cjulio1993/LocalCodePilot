@@ -303,7 +303,7 @@ Serviços com uma URL HTTP local são verificados em segundo plano a cada dez se
 
 ### Limitações conhecidas
 
-- Go, Dart e Flutter são reconhecidos, mas ainda não possuem fluxo confiável de execução e abertura de ponta a ponta.
+- No Windows sem o suporte a caminhos longos (o padrão), nenhum programa inicia numa pasta cujo caminho passa de 260 caracteres, nem pelo terminal. O app diz isso e sugere mover o projeto para um caminho mais curto, como `C:\projetos`.
 - A associação automática entre frontend, API, worker e outros microsserviços de um mesmo produto ainda não foi implementada.
 - A abertura automática no navegador depende de uma URL confirmada e ainda precisa de mais testes de regressão.
 - A classificação de PHP, JavaScript e sites estáticos está sendo ampliada com casos reais; projetos ambíguos devem ter o comando conferido antes da execução.
@@ -704,7 +704,7 @@ Services with a local HTTP URL are checked in the background every ten seconds, 
 
 ### Known limitations
 
-- Go, Dart, and Flutter are recognized but do not yet have a reliable end-to-end execution and opening workflow.
+- On Windows without long path support (the default), no program starts in a folder whose path passes 260 characters, not even from a terminal. The app says so and suggests moving the project to a shorter path, such as `C:\projetos`.
 - Automatic association among a product's frontend, API, workers, and other microservices is not implemented yet.
 - Automatic browser opening depends on a confirmed URL and needs broader regression testing.
 - PHP, JavaScript, and static-site classification is being expanded with real projects; verify the command before running ambiguous projects.
