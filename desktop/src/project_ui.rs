@@ -631,14 +631,14 @@ fn decide(facts: &ProjectFacts<'_>) -> ProjectSummary {
                 PrimaryAction::Start,
             );
         }
-        Some(DependencyInstallStatus::Failed { .. }) => {
+        Some(DependencyInstallStatus::Failed { error, .. }) => {
             return summary(
                 DiagnosticRule::PreparationFailed,
                 ProjectState::Problem,
                 Some(if facts.preparing_compiler {
                     super::COMPILER_FAILED.into()
                 } else {
-                    "A instalação das dependências falhou".into()
+                    failed_step_sentence(error)
                 }),
                 PrimaryAction::ViewInstallLogs,
             );
@@ -2039,6 +2039,17 @@ impl RowColumns {
             address,
             actions,
         }
+    }
+}
+
+/// The card's sentence for a preparation that failed: the step that failed ("A etapa Preparar
+/// pnpm@9 falhou."), not always "dependências", which a tool download is not.
+fn failed_step_sentence(error: &str) -> String {
+    match error.split_once(" falhou") {
+        Some((step, _)) if !step.trim().is_empty() && !step.contains(':') => {
+            format!("A etapa {} falhou.", step.trim())
+        }
+        _ => "A instalação das dependências falhou".into(),
     }
 }
 
@@ -3464,6 +3475,15 @@ mod tests {
         assert_eq!(summary.reason.as_deref(), Some(INSTALL_CANCELLED));
         assert_eq!(summary.primary, PrimaryAction::Start);
 
+        // The card names the step that failed when the error says it.
+        assert_eq!(
+            failed_step_sentence("Preparar pnpm@9 falhou com código de saída 1"),
+            "A etapa Preparar pnpm@9 falhou."
+        );
+        assert_eq!(
+            failed_step_sentence("exit 1"),
+            "A instalação das dependências falhou"
+        );
         // Once the install fails, the same project is "Com problema" with its logs.
         let failed = DependencyInstallStatus::Failed {
             error: "exit 1".into(),

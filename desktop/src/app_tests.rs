@@ -972,6 +972,21 @@ fn suggests_corrections_from_dependency_install_errors() {
         dependency_error_suggestion("EACCES: permission denied", "failed")
             .contains("permissão de escrita")
     );
+    // Corepack without network, and a company proxy that inspects HTTPS.
+    assert!(
+        dependency_error_suggestion(
+            "Internal Error: Error when performing the request to https://registry.npmjs.org/pnpm",
+            "Preparar pnpm@9 falhou com código de saída 1"
+        )
+        .contains("conexão")
+    );
+    assert!(
+        dependency_error_suggestion(
+            "npm ERR! code UNABLE_TO_GET_ISSUER_CERT_LOCALLY\nnpm ERR! unable to get local issuer certificate",
+            "failed"
+        )
+        .contains("certificado")
+    );
 }
 
 #[test]
