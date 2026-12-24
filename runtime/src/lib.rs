@@ -1713,11 +1713,12 @@ fn detect_java_process(project: &Project, directory: &Path, processes: &mut Vec<
         return;
     }
 
-    let Some(gradle) = ["build.gradle", "build.gradle.kts"]
-        .iter()
-        .find_map(|name| fs::read_to_string(directory.join(name)).ok())
-    else {
-        return;
+    // The build that runs: the root one, or the only subproject of `settings.gradle` that is
+    // an application (the layout `gradle init` creates, with the build in `app/`, T074).
+    let (task_prefix, gradle) = match gradle_runnable(directory) {
+        GradleRunnable::Root(build) => (String::new(), build),
+        GradleRunnable::Subproject(name, build) => (format!(":{}:", name.replace('/', ":")), build),
+        GradleRunnable::Several(_) | GradleRunnable::Nothing => return,
     };
     let wrapper = if cfg!(windows) {
         "gradlew.bat"
@@ -1738,7 +1739,7 @@ fn detect_java_process(project: &Project, directory: &Path, processes: &mut Vec<
             directory,
             "Servidor Spring Boot",
             &program,
-            &["bootRun", "--no-daemon"],
+            &[&format!("{task_prefix}bootRun"), "--no-daemon"],
         );
     } else if let Some(name) = gradle_application(&gradle) {
         push_process(
@@ -1747,7 +1748,7 @@ fn detect_java_process(project: &Project, directory: &Path, processes: &mut Vec<
             directory,
             name,
             &program,
-            &["run", "--no-daemon"],
+            &[&format!("{task_prefix}run"), "--no-daemon"],
         );
         if name == "Servidor Ktor"
             && let Some(process) = processes.last_mut()
@@ -1759,8 +1760,80 @@ fn detect_java_process(project: &Project, directory: &Path, processes: &mut Vec<
 
 /// A Gradle build with the `application` plugin (Kotlin or Java) starts with `gradle run`;
 /// Ktor adds its own plugin and serves on port 8080 by default.
+/// What a Gradle folder runs: its own build, its only application subproject, or nothing
+/// for sure (several applications, or none).
+pub(crate) enum GradleRunnable {
+    Root(String),
+    Subproject(String, String),
+    Several(Vec<String>),
+    Nothing,
+}
+
+pub(crate) fn gradle_runnable(directory: &Path) -> GradleRunnable {
+    let runnable = |build: &str| {
+        build.contains("org.springframework.boot")
+            || build.contains("bootRun")
+            || gradle_application(build).is_some()
+    };
+    let builds = gradle_builds(directory);
+    if let Some((None, root)) = builds.first()
+        && runnable(root)
+    {
+        return GradleRunnable::Root(root.clone());
+    }
+    let mut subprojects = builds
+        .into_iter()
+        .filter_map(|(name, build)| Some((name?, build)))
+        .filter(|(_, build)| runnable(build))
+        .collect::<Vec<_>>();
+    match subprojects.len() {
+        0 => GradleRunnable::Nothing,
+        1 => {
+            let (name, build) = subprojects.remove(0);
+            GradleRunnable::Subproject(name, build)
+        }
+        _ => GradleRunnable::Several(subprojects.into_iter().map(|(name, _)| name).collect()),
+    }
+}
+
+/// The Gradle builds of a folder: its own (`None`) first, then those of the subprojects its
+/// `settings.gradle` includes, by their path (`include(":services:api")` → `services/api`).
+fn gradle_builds(directory: &Path) -> Vec<(Option<String>, String)> {
+    let read_build = |folder: &Path| {
+        ["build.gradle.kts", "build.gradle"]
+            .iter()
+            .find_map(|name| fs::read_to_string(folder.join(name)).ok())
+    };
+    let mut builds = Vec::new();
+    if let Some(root) = read_build(directory) {
+        builds.push((None, root));
+    }
+    let Some(settings) = ["settings.gradle.kts", "settings.gradle"]
+        .iter()
+        .find_map(|name| fs::read_to_string(directory.join(name)).ok())
+    else {
+        return builds;
+    };
+    for line in settings.lines().map(str::trim) {
+        if !line.starts_with("include") || line.starts_with("includeBuild") {
+            continue;
+        }
+        for name in line.split(['"', '\'']).skip(1).step_by(2) {
+            let name = name.trim_start_matches(':').replace(':', "/");
+            if name.is_empty() || name.contains("..") {
+                continue;
+            }
+            if let Some(build) = read_build(&directory.join(&name)) {
+                builds.push((Some(name), build));
+            }
+        }
+    }
+    builds
+}
+
 fn gradle_application(build: &str) -> Option<&'static str> {
-    let compact = build.replace([' ', '\t'], "");
+    // Files written on Windows end lines with CRLF: `application` alone is still the plugin.
+    let compact = build.replace([' ', '\t', '\r'], "");
     if compact.contains("io.ktor.plugin") || compact.contains("io.ktor:ktor-server") {
         return Some("Servidor Ktor");
     }
@@ -2271,10 +2344,10 @@ fn detect_in_directory(path: &Path, found: &mut Vec<RuntimeKind>) {
         }
     }
     // Kotlin builds with Gradle, like Java; the Kotlin plugin in the build tells them apart.
-    let kotlin_build = ["build.gradle.kts", "build.gradle"].iter().any(|name| {
-        fs::read_to_string(path.join(name)).is_ok_and(|build| {
-            build.contains("kotlin(\"jvm\")") || build.contains("org.jetbrains.kotlin")
-        })
+    let kotlin_build = gradle_builds(path).iter().any(|(_, build)| {
+        build.contains("kotlin(\"jvm\")")
+            || build.contains("org.jetbrains.kotlin")
+            || build.contains("libs.plugins.kotlin")
     });
     if kotlin_build && !found.contains(&RuntimeKind::Kotlin) {
         found.push(RuntimeKind::Kotlin);
@@ -3941,6 +4014,62 @@ version = "0.1.0"
             ["mix phx.server"]
         );
 
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn starts_the_application_of_a_gradle_init_project() {
+        // T074: `gradle init` keeps the build in `app/`, adds Kotlin through the version
+        // catalog and, on Windows, writes CRLF; the app asked for a start command.
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("localcodepilot-gradle-init-{nonce}"));
+        fs::create_dir_all(root.join("app/src/main/kotlin/app")).unwrap();
+        fs::write(
+            root.join("settings.gradle.kts"),
+            "plugins {\r\n    id(\"org.gradle.toolchains.foojay-resolver-convention\") version \"0.10.0\"\r\n}\r\nrootProject.name = \"kotlinapp\"\r\ninclude(\"app\")\r\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("app/build.gradle.kts"),
+            "plugins {\r\n    alias(libs.plugins.kotlin.jvm)\r\n\r\n    application\r\n}\r\napplication {\r\n    mainClass = \"app.AppKt\"\r\n}\r\n",
+        )
+        .unwrap();
+        fs::write(root.join("gradlew.bat"), "").unwrap();
+        fs::write(root.join("gradlew"), "").unwrap();
+
+        assert!(detect(&root).contains(&RuntimeKind::Kotlin));
+        let project = Project::new(root.clone(), detect(&root));
+        let commands = detect_processes(&project);
+        assert_eq!(commands.len(), 1, "{commands:?}");
+        assert_eq!(commands[0].name, "Executar aplicação");
+        assert_eq!(&commands[0].args, &[":app:run", "--no-daemon"]);
+        assert!(commands[0].program.contains("gradlew"));
+
+        // A second application among the subprojects: the app does not guess.
+        fs::create_dir_all(root.join("tools/admin")).unwrap();
+        fs::write(
+            root.join("tools/admin/build.gradle"),
+            "plugins {\n    id 'application'\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("settings.gradle.kts"),
+            "include(\"app\")\ninclude(\":tools:admin\")\n",
+        )
+        .unwrap();
+        let project = Project::new(root.clone(), detect(&root));
+        assert!(
+            detect_processes(&project)
+                .iter()
+                .all(|command| !command.args.iter().any(|arg| arg.ends_with(":run")))
+        );
+        assert_eq!(
+            entry_languages::ambiguous_entries(&project).as_deref(),
+            Some("Gradle: app, tools/admin")
+        );
         fs::remove_dir_all(root).unwrap();
     }
 

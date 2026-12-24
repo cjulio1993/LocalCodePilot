@@ -130,6 +130,7 @@ No Windows, caminhos com mais de 260 caracteres fazem o `pip` e o Maven wrapper 
 - Manifests e arquivos característicos do framework têm prioridade sobre extensões de arquivos isoladas.
 - Repositórios Git com Flutter e outros projetos preservam os runtimes independentes na classificação, incluindo Dart, Node.js e Go.
 - Um projeto PHP com HTML ou arquivos públicos continua sendo classificado como PHP e deve usar um servidor PHP, não o servidor de site estático.
+- Gradle com `settings.gradle` e o build num subprojeto (o layout do `gradle init`, com `app/`): se a raiz não roda nada e só um subprojeto é aplicação (`application`, Ktor ou Spring Boot), Iniciar usa o wrapper da raiz com `:app:run` (ou `:app:bootRun`). Com mais de uma aplicação, o app pede o comando e lista os subprojetos em Detalhes técnicos ("Gradle: app, admin"). Arquivos com fim de linha CRLF e o plugin Kotlin pelo catálogo de versões (`alias(libs.plugins.kotlin.jvm)`) são reconhecidos.
 - `laravel/framework` identifica Laravel e usa `php artisan serve`; `laravel/lumen-framework` identifica Lumen e usa `php -S localhost:8000 -t public`, pois o Lumen não oferece `artisan serve`.
 - Um site PHP sem `artisan` e sem `index.php` na raiz, mas com `public/index.php` (Slim, Mezzio ou um front controller próprio), usa `php -S localhost:8000 -t public`.
 - Um site estático só é criado a partir da raiz que contém o documento de entrada e quando não existe um backend ou framework com maior prioridade.
@@ -581,6 +582,7 @@ On Windows, paths longer than 260 characters make `pip` and the Maven wrapper fa
 - Framework manifests and characteristic files take precedence over isolated file extensions.
 - Git repositories containing Flutter alongside other projects retain independent runtimes in classification, including Dart, Node.js and Go.
 - A PHP project containing HTML or public files remains a PHP project and should use a PHP server, not the static-site server.
+- Gradle with `settings.gradle` and the build in a subproject (the `gradle init` layout, with `app/`): when the root runs nothing and only one subproject is an application (`application`, Ktor, or Spring Boot), Iniciar uses the root wrapper with `:app:run` (or `:app:bootRun`). With more than one application, the app asks for the command and lists the subprojects in technical details ("Gradle: app, admin"). Files with CRLF line endings and the Kotlin plugin from the version catalog (`alias(libs.plugins.kotlin.jvm)`) are recognized.
 - `laravel/framework` identifies Laravel and uses `php artisan serve`; `laravel/lumen-framework` identifies Lumen and uses `php -S localhost:8000 -t public`, because Lumen does not provide `artisan serve`.
 - A PHP site without `artisan` and without a root `index.php`, but with `public/index.php` (Slim, Mezzio or a custom front controller), uses `php -S localhost:8000 -t public`.
 - A static site is created only from the root containing its entry document and when no higher-priority backend or framework is present.
