@@ -756,12 +756,18 @@ fn site_uses_compose(technologies: &[TechnologyKind], project_root: &Path, site:
         containers::wordpress_uses_compose(project_root, site)
     } else if technologies.contains(&TechnologyKind::Laravel)
         || technologies.contains(&TechnologyKind::Lumen)
-        || !site.join("index.php").is_file()
+        || !(site.join("index.php").is_file() || serves_from_public(site))
     {
         false
     } else {
         containers::php_site_uses_compose(project_root, site)
     }
+}
+
+/// Whether a PHP site keeps its front controller in `public/index.php` (Slim, Mezzio, a plain
+/// front controller) and has no `index.php` at its root: `php -S` then serves `public`.
+fn serves_from_public(site: &Path) -> bool {
+    !site.join("index.php").is_file() && site.join("public").join("index.php").is_file()
 }
 
 /// Whether a package script (`npm run dev` and the like) runs `docker compose`,
@@ -1065,6 +1071,7 @@ fn detect_processes_in_directory(
         }
     } else if !belongs_to_artisan_app
         && (directory.join("index.php").is_file()
+            || (project.runtimes.contains(&RuntimeKind::Php) && serves_from_public(directory))
             || directory.join("wp-config.php").is_file()
             || directory.join("wp-config-sample.php").is_file()
             || (directory == project.path
@@ -1073,14 +1080,12 @@ fn detect_processes_in_directory(
         // Checked last: it scans the project for Compose manifests.
         && !site_uses_compose(&project.technologies, &project.path, directory)
     {
-        push_process(
-            processes,
-            project,
-            directory,
-            "Servidor PHP",
-            "php",
-            &["-S", "localhost:8000"],
-        );
+        let args: &[&str] = if serves_from_public(directory) {
+            &["-S", "localhost:8000", "-t", "public"]
+        } else {
+            &["-S", "localhost:8000"]
+        };
+        push_process(processes, project, directory, "Servidor PHP", "php", args);
     }
     for (file, name, args) in [
         (
@@ -2953,6 +2958,63 @@ version = "0.1.0"
                 TechnologyKind::Vue,
                 TechnologyKind::TypeScript
             ]
+        );
+        fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn a_php_site_with_public_index_starts_by_serving_public() {
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("localcodepilot-php-public-{nonce}"));
+        fs::create_dir_all(path.join("public")).unwrap();
+        fs::write(
+            path.join("composer.json"),
+            r#"{"require":{"php":"^8.2","slim/slim":"^4.0"}}"#,
+        )
+        .unwrap();
+        fs::write(path.join("public").join("index.php"), "<?php echo 'ok';").unwrap();
+
+        let project = Project::new(path.clone(), detect(&path));
+        let commands = detect_processes(&project);
+
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0].name, "Servidor PHP");
+        assert_eq!(
+            commands[0].command_line(),
+            "php -S localhost:8000 -t public"
+        );
+        assert_eq!(commands[0].expected_port, Port::new(8000));
+
+        // An `index.php` at the root keeps serving the root.
+        fs::write(path.join("index.php"), "<?php echo 'raiz';").unwrap();
+        let commands = detect_processes(&Project::new(path.clone(), detect(&path)));
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0].command_line(), "php -S localhost:8000");
+        fs::remove_file(path.join("index.php")).unwrap();
+
+        // A Compose that serves the site wins: Iniciar goes through Containers.
+        fs::write(
+            path.join("compose.yaml"),
+            "services:\n  app:\n    image: php:8.3-apache\n",
+        )
+        .unwrap();
+        let project = Project::new(path.clone(), detect(&path));
+        assert!(
+            detect_processes(&project)
+                .iter()
+                .all(|command| command.name != "Servidor PHP")
+        );
+        fs::remove_file(path.join("compose.yaml")).unwrap();
+
+        // Without PHP among the project's languages, `public/index.php` alone starts nothing.
+        let project = Project::new(path.clone(), vec![RuntimeKind::Node]);
+        assert!(
+            detect_processes(&project)
+                .iter()
+                .all(|command| command.name != "Servidor PHP")
         );
         fs::remove_dir_all(path).unwrap();
     }
