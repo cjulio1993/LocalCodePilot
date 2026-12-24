@@ -156,47 +156,6 @@ impl ManagedProcesses {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn process(project: &str, state: ProcessState) -> ProjectProcess {
-        ProjectProcess {
-            id: format!("{project}::start"),
-            project_name: project.into(),
-            project_path: PathBuf::from(project),
-            working_directory: PathBuf::from(project),
-            name: "start".into(),
-            program: "node".into(),
-            args: vec![],
-            state,
-            process_id: None,
-            exit_code: None,
-            expected_port: None,
-            port_override: None,
-            prepare: vec![],
-        }
-    }
-
-    #[test]
-    fn a_project_runs_while_one_of_its_processes_runs_or_starts() {
-        let managed = ManagedProcesses {
-            processes: vec![
-                process("loja-a", ProcessState::Running),
-                process("loja-b", ProcessState::Starting),
-                process("loja-c", ProcessState::Stopped),
-                process("loja-d", ProcessState::Failed),
-            ],
-            ..ManagedProcesses::default()
-        };
-        assert!(managed.project_is_running(Path::new("loja-a")));
-        assert!(managed.project_is_running(Path::new("loja-b")));
-        assert!(!managed.project_is_running(Path::new("loja-c")));
-        assert!(!managed.project_is_running(Path::new("loja-d")));
-        assert!(!managed.project_is_running(Path::new("outro")));
-    }
-}
-
 pub(super) struct RunningProcess {
     pub(super) child: Child,
     pub(super) output: Receiver<String>,
@@ -380,4 +339,45 @@ pub(super) fn merge_processes(
     left.sort_by(|a, b| a.id.cmp(&b.id));
     merged.extend(left);
     merged
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn process(project: &str, state: ProcessState) -> ProjectProcess {
+        ProjectProcess {
+            id: format!("{project}::start"),
+            project_name: project.into(),
+            project_path: PathBuf::from(project),
+            working_directory: PathBuf::from(project),
+            name: "start".into(),
+            program: "node".into(),
+            args: vec![],
+            state,
+            process_id: None,
+            exit_code: None,
+            expected_port: None,
+            port_override: None,
+            prepare: vec![],
+        }
+    }
+
+    #[test]
+    fn a_project_runs_while_one_of_its_processes_runs_or_starts() {
+        let managed = ManagedProcesses {
+            processes: vec![
+                process("loja-a", ProcessState::Running),
+                process("loja-b", ProcessState::Starting),
+                process("loja-c", ProcessState::Stopped),
+                process("loja-d", ProcessState::Failed),
+            ],
+            ..ManagedProcesses::default()
+        };
+        assert!(managed.project_is_running(Path::new("loja-a")));
+        assert!(managed.project_is_running(Path::new("loja-b")));
+        assert!(!managed.project_is_running(Path::new("loja-c")));
+        assert!(!managed.project_is_running(Path::new("loja-d")));
+        assert!(!managed.project_is_running(Path::new("outro")));
+    }
 }

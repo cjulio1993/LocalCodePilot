@@ -356,8 +356,8 @@ pub fn detect_java_requirement(
     let (version, source) = if let Some(value) = manifest_version {
         (
             VersionConstraint::declared(value),
-            version_file.map_or_else(
-                || RequirementSource::Manifest(marker),
+            version_file.map_or(
+                RequirementSource::Manifest(marker),
                 RequirementSource::VersionFile,
             ),
         )
