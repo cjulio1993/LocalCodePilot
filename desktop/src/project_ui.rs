@@ -108,6 +108,12 @@ pub(super) enum PrimaryAction {
     /// folder), always confirmed first.
     DatabaseFix(database_ui::DatabaseFix),
     Details,
+    /// The port is held by another project the app started: open that project, where it
+    /// can be stopped; never stopped from here (T070).
+    ViewProject {
+        name: String,
+        path: PathBuf,
+    },
     /// Something is in progress; no button.
     Wait,
     /// The database is being prepared: "Cancelar o preparo", disabled once asked (T056).
@@ -129,6 +135,7 @@ impl PrimaryAction {
             Self::DefineCommand => "Definir comando de início".into(),
             Self::DatabaseFix(fix) => fix.label().into(),
             Self::Details => "Detalhes".into(),
+            Self::ViewProject { name, .. } => format!("Ver projeto {name}"),
             Self::CancelDatabasePreparation { .. } => CANCEL_PREPARATION.into(),
             Self::Wait => return None,
         })
@@ -245,6 +252,9 @@ pub(super) struct FailedProcess<'a> {
     pub command: String,
     pub exit_code: Option<i32>,
     pub failure: Option<&'a ProcessFailure>,
+    /// The project the app started that holds the port of a `PortTaken` failure: its name
+    /// and folder (T070).
+    pub port_holder: Option<(&'a str, &'a Path)>,
 }
 
 /// Everything the summary depends on, gathered from the app state.
@@ -696,6 +706,11 @@ fn decide(facts: &ProjectFacts<'_>) -> ProjectSummary {
                 "{} parou com erro. Veja os logs para encontrar a causa.",
                 failed.name
             ),
+            Some(ProcessFailure::PortTaken { port, .. })
+                if let Some((holder, _)) = failed.port_holder =>
+            {
+                super::process_state::port_held_sentence(*port, holder)
+            }
             Some(failure) => failure.sentence(),
         };
         let mut problem = summary(
@@ -708,6 +723,18 @@ fn decide(facts: &ProjectFacts<'_>) -> ProjectSummary {
             format!("Processo: {}", failed.name),
             format!("Comando: {}", failed.command),
         ];
+        if let Some((holder, path)) = failed.port_holder {
+            problem.technical.push(format!(
+                "Projeto que usa a porta: {holder} ({})",
+                display_path(path)
+            ));
+            // Its page has Parar or Abrir site; this card keeps Ver logs and Tentar de novo.
+            problem.primary = PrimaryAction::ViewProject {
+                name: holder.to_owned(),
+                path: path.to_path_buf(),
+            };
+            problem.retry = true;
+        }
         if let Some(code) = failed.exit_code {
             problem.technical.push(format!("Código de saída: {code}"));
         }
@@ -1214,6 +1241,9 @@ impl LocalCodePilot {
                     command: process.command_line(),
                     exit_code: process.exit_code,
                     failure: self.managed.failures.get(&process.id),
+                    port_holder: self.managed.port_holder(&process.id).map(|holder| {
+                        (holder.project_name.as_str(), holder.project_path.as_path())
+                    }),
                 }),
             application_url: application_url.as_deref(),
             http,
@@ -1728,6 +1758,7 @@ fn primary_to_card_action(project: &Project, summary: &ProjectSummary) -> Projec
         PrimaryAction::CancelDatabasePreparation { .. } => {
             ProjectCardAction::CancelDatabasePreparation(path)
         }
+        PrimaryAction::ViewProject { path, .. } => ProjectCardAction::OpenProject(path.clone()),
         PrimaryAction::Details | PrimaryAction::Wait => ProjectCardAction::OpenProject(path),
     }
 }
@@ -1847,6 +1878,12 @@ fn primary_button(
         starting_spinner(ui, summary);
         return false;
     };
+    // "Ver projeto loja" already names a project: not the row's too (T070).
+    let name = if matches!(action, PrimaryAction::ViewProject { .. }) {
+        label.clone()
+    } else {
+        spoken(&label, of)
+    };
     announced(
         ui.add(
             egui::Button::new(RichText::new(&label).color(Color32::WHITE).strong())
@@ -1854,7 +1891,7 @@ fn primary_button(
                 .min_size(egui::vec2(width, 32.0)),
         ),
         egui::Role::Button,
-        &spoken(&label, of),
+        &name,
     )
     .clicked()
 }
@@ -3049,6 +3086,7 @@ mod tests {
             command: "npm run dev".into(),
             exit_code: None,
             failure: Some(&failure),
+            port_holder: None,
         });
         let summary = summarize_project(&failed);
         assert_eq!(summary.state, ProjectState::Problem);
@@ -3068,6 +3106,32 @@ mod tests {
                 "A porta 5173 está em uso por node.exe (PID 1234), que não pertence a este projeto.",
             ]
         );
+        // The port held by a project the app started: that project is named (T070).
+        let loja = std::env::temp_dir().join("loja");
+        if let Some(process) = &mut failed.failed_process {
+            process.port_holder = Some(("loja", loja.as_path()));
+        }
+        let held = summarize_project(&failed);
+        assert_eq!(
+            held.reason.as_deref(),
+            Some("O projeto loja já está usando a porta 5173. Este projeto não iniciou.")
+        );
+        assert_eq!(
+            held.primary,
+            PrimaryAction::ViewProject {
+                name: "loja".into(),
+                path: loja.clone()
+            }
+        );
+        assert_eq!(held.primary.label().as_deref(), Some("Ver projeto loja"));
+        assert!(can_retry(&held));
+        assert!(held.technical.contains(&format!(
+            "Projeto que usa a porta: loja ({})",
+            display_path(&loja)
+        )));
+        if let Some(process) = &mut failed.failed_process {
+            process.port_holder = None;
+        }
         // A new attempt hides the failure of the previous one.
         failed.starting = true;
         let retrying = summarize_project(&failed);
@@ -3106,6 +3170,7 @@ mod tests {
             command: "npm run dev".into(),
             exit_code: None,
             failure: None,
+            port_holder: None,
         });
         let summary = summarize_project(&stopped);
         assert_eq!(summary.rule, DiagnosticRule::ProcessFailed);
@@ -3130,6 +3195,7 @@ mod tests {
             command: "npm run dev".into(),
             exit_code: Some(1),
             failure: Some(&port),
+            port_holder: None,
         });
         let summary = summarize_project(&stopped);
         assert_eq!(summary.reason.as_deref(), Some(port.sentence().as_str()));
@@ -3182,6 +3248,7 @@ mod tests {
             command: "npm run dev".into(),
             exit_code: Some(1),
             failure: None,
+            port_holder: None,
         });
         let first = summarize_project(&both);
         assert_eq!(first.rule, DiagnosticRule::ProcessFailed);
@@ -3246,6 +3313,7 @@ mod tests {
             command: "npm run start".into(),
             exit_code: Some(1),
             failure: None,
+            port_holder: None,
         });
         let summary = summarize_project(&crashed);
         assert_eq!(summary.state, ProjectState::Problem);

@@ -24,6 +24,7 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ### Corrigido
 
+- Quando a porta de um projeto está com outro projeto que o próprio app iniciou, o aviso diz qual: "O projeto loja já está usando a porta 3000. Este projeto não iniciou." A ação principal passa a ser **Ver projeto {nome}**, que abre esse projeto (onde ele pode ser parado); nada é parado a partir do projeto bloqueado. O projeto só é nomeado quando o sistema confirma que o processo dono da porta pertence a ele. Antes, dizia "Outro programa".
 - A confirmação de **Parar** dizia que os serviços de perfis opcionais continuariam rodando, mas, como o app passa todos os perfis ao Compose, eles também param. A confirmação passa a listá-los entre os que serão parados.
 - Arquivos Compose com `include:` deixam de aparecer com erro: os serviços incluídos são lidos, e um arquivo incluído não vira um ambiente à parte.
 - `COMPOSE_FILE` no `.env` da pasta é respeitado: o app deixa o Compose escolher os arquivos, como no terminal.

@@ -529,11 +529,22 @@ pub(super) fn port_conflict_details(conflict: &PortConflict) -> String {
     }
 }
 
-pub(super) fn port_conflict_message(process_name: &str, conflict: &PortConflict) -> String {
-    format!(
-        "Não foi possível iniciar {process_name}: {}.",
-        port_conflict_details(conflict).to_lowercase()
-    )
+/// `holder`: the project the app started that holds the port, when there is one (T070).
+pub(super) fn port_conflict_message(
+    process_name: &str,
+    conflict: &PortConflict,
+    holder: Option<&str>,
+) -> String {
+    match holder {
+        Some(project) => format!(
+            "Não foi possível iniciar {process_name}: o projeto {project} já está usando a porta {}.",
+            conflict.port.value()
+        ),
+        None => format!(
+            "Não foi possível iniciar {process_name}: {}.",
+            port_conflict_details(conflict).to_lowercase()
+        ),
+    }
 }
 
 pub(super) fn process_state_key(state: ProcessState) -> &'static str {

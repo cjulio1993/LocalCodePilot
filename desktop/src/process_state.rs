@@ -12,6 +12,9 @@ pub(super) struct ManagedProcesses {
     pub assigned_ports: HashMap<String, Port>,
     pub port_conflicts: HashMap<String, PortConflict>,
     pub failures: HashMap<String, ProcessFailure>,
+    /// For a failure on a taken port: the owner's PID and the process the app started for
+    /// another project that it was confirmed to belong to, checked once (T070).
+    pub port_holders: HashMap<String, (u32, Option<String>)>,
     pub port_termination: Option<PortTerminationRequest>,
     /// The process whose output the terminal panel shows.
     pub terminal: Option<String>,
@@ -39,6 +42,71 @@ impl ManagedProcesses {
                 pid: process.process_id,
             })
             .collect()
+    }
+
+    /// The process the app started for another project that the system names as the
+    /// owner of the port, directly or through a child (`cmd /C npm run dev`). Reads the
+    /// process table: called once per failure, never per frame (T070).
+    pub(super) fn confirmed_port_holder(
+        &self,
+        owner: Option<&PortOwner>,
+        project_path: &Path,
+    ) -> Option<&ProjectProcess> {
+        let owner = owner?;
+        self.processes.iter().find(|process| {
+            process.project_path != project_path
+                && matches!(
+                    process.state,
+                    ProcessState::Running | ProcessState::Starting
+                )
+                && process
+                    .process_id
+                    .is_some_and(|started| process_descends_from(owner.process_id, started))
+        })
+    }
+
+    /// The project that holds the port of a failed process, as confirmed by
+    /// `confirm_port_holders`, while that project still runs.
+    pub(super) fn port_holder(&self, failed: &str) -> Option<&ProjectProcess> {
+        let (_, holder) = self.port_holders.get(failed)?;
+        let holder = holder.as_deref()?;
+        self.processes.iter().find(|process| {
+            process.id == holder
+                && matches!(
+                    process.state,
+                    ProcessState::Running | ProcessState::Starting
+                )
+        })
+    }
+
+    /// Confirms, once per failure, which other project holds a taken port (T070).
+    pub(super) fn confirm_port_holders(&mut self) {
+        let pending: Vec<(String, PortOwner, PathBuf)> = self
+            .failures
+            .iter()
+            .filter_map(|(id, failure)| match failure {
+                ProcessFailure::PortTaken {
+                    owner: Some(owner), ..
+                } if self.port_holders.get(id).map(|(pid, _)| *pid) != Some(owner.process_id) => {
+                    let process = self.processes.iter().find(|process| &process.id == id)?;
+                    Some((id.clone(), owner.clone(), process.project_path.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        let failures = &self.failures;
+        self.port_holders.retain(|id, _| {
+            matches!(
+                failures.get(id),
+                Some(ProcessFailure::PortTaken { owner: Some(_), .. })
+            )
+        });
+        for (id, owner, project_path) in pending {
+            let holder = self
+                .confirmed_port_holder(Some(&owner), &project_path)
+                .map(|holder| holder.id.clone());
+            self.port_holders.insert(id, (owner.process_id, holder));
+        }
     }
 
     pub(super) fn port_is_available(&self, port: Port) -> bool {
@@ -181,6 +249,15 @@ pub(super) enum ProcessFailure {
     WaitFailed(String),
     /// A step before the program (configure, compile) failed (T028.02).
     BuildFailed(String),
+}
+
+/// "O projeto X já está usando a porta 3000." when the port is held by a project the app
+/// started (T070).
+pub(super) fn port_held_sentence(port: Port, project: &str) -> String {
+    format!(
+        "O projeto {project} já está usando a porta {}. Este projeto não iniciou.",
+        port.value()
+    )
 }
 
 impl ProcessFailure {
