@@ -1197,7 +1197,7 @@ fn a_first_compilation_is_not_cut_short_by_the_start_wait() {
         ("go", &["run", "."][..]),
         ("cargo", &["run"][..]),
         ("dotnet", &["watch"][..]),
-        ("C:\\proj\\mvnw.cmd", &["spring-boot:run"][..]),
+        ("proj/mvnw.cmd", &["spring-boot:run"][..]),
         ("gradlew", &["bootRun"][..]),
         ("sbt", &["run"][..]),
         ("swift", &["run"][..]),
