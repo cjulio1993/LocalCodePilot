@@ -208,6 +208,21 @@ fn without_credentials(url: &str) -> String {
 }
 
 /// The confirmation window. Escape cancels, as the Cancel button does.
+/// Queues the question for `confirmation.project_path`; a new one for the same project replaces
+/// its old one in place.
+pub(super) fn ask(
+    queue: &mut std::collections::VecDeque<CommandConfirmation>,
+    confirmation: CommandConfirmation,
+) {
+    match queue
+        .iter_mut()
+        .find(|queued| queued.project_path == confirmation.project_path)
+    {
+        Some(queued) => *queued = confirmation,
+        None => queue.push_back(confirmation),
+    }
+}
+
 pub(super) fn show(
     root_ui: &mut egui::Ui,
     confirmation: &mut CommandConfirmation,
@@ -571,5 +586,39 @@ mod tests {
             git_remote(&std::env::temp_dir().join("lcp-nao-existe")),
             None
         );
+    }
+
+    #[test]
+    fn a_second_project_waits_for_the_first_ones_confirmation() {
+        let confirmation = |project: &str, then: AfterConfirm| CommandConfirmation {
+            project_name: project.into(),
+            project_path: PathBuf::from(project),
+            commands: Vec::new(),
+            git_remote: None,
+            then,
+            details_open: false,
+            focused: false,
+            origin: None,
+        };
+        let mut queue = std::collections::VecDeque::new();
+        ask(
+            &mut queue,
+            confirmation("a", AfterConfirm::StartProject("a".into())),
+        );
+        ask(
+            &mut queue,
+            confirmation("b", AfterConfirm::StartProject("b".into())),
+        );
+        ask(
+            &mut queue,
+            confirmation("a", AfterConfirm::StartProcess("a::web".into())),
+        );
+
+        let order: Vec<_> = queue
+            .iter()
+            .map(|item| item.project_name.as_str())
+            .collect();
+        assert_eq!(order, ["a", "b"]);
+        assert!(matches!(&queue[0].then, AfterConfirm::StartProcess(id) if id == "a::web"));
     }
 }

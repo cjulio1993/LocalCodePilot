@@ -119,7 +119,7 @@ impl LocalCodePilot {
                 || display_path(project_path),
                 |project| project.name.clone(),
             );
-        self.command_confirmation = Some(command_trust::CommandConfirmation {
+        let confirmation = command_trust::CommandConfirmation {
             project_name,
             project_path: project_path.to_path_buf(),
             git_remote: command_trust::git_remote(project_path),
@@ -128,16 +128,17 @@ impl LocalCodePilot {
             details_open: false,
             focused: false,
             origin: self.repaint.memory(|memory| memory.focused()),
-        });
+        };
+        command_trust::ask(&mut self.command_confirmations, confirmation);
         true
     }
 
     pub(super) fn show_command_confirmation(&mut self, root_ui: &mut egui::Ui) {
-        let Some(mut confirmation) = self.command_confirmation.take() else {
+        let Some(mut confirmation) = self.command_confirmations.pop_front() else {
             return;
         };
         match command_trust::show(root_ui, &mut confirmation) {
-            None => self.command_confirmation = Some(confirmation),
+            None => self.command_confirmations.push_front(confirmation),
             // Nothing runs and nothing is recorded.
             Some(command_trust::Decision::Cancel) => {}
             Some(command_trust::Decision::Confirm) => {

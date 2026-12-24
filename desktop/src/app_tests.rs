@@ -4,11 +4,11 @@ use super::{
     DependencyInstall, DependencyInstallEvent, HttpHealthStatus, Page, ProjectEnvironment,
     classify_http_health, dependency_error_suggestion, find_executable, initials_from_username,
     inspect_project_environment, is_localcodepilot_qa_project, laravel_major, lowercase_hex,
-    nav_name, prepare_laravel_migration_files, probe_http_health, process_error_suggestion,
-    process_exposes_application_url, process_matches_search, project_count_text,
-    project_process_ids, resolve_environment_plan, resolve_environment_plan_with_tools_directory,
-    run_dependency_installs, runtime_requirement_status, scan_roots_text, update_versions_line,
-    words,
+    mix_project_needs_dependencies, nav_name, prepare_laravel_migration_files, probe_http_health,
+    process_error_suggestion, process_exposes_application_url, process_matches_search,
+    project_count_text, project_process_ids, resolve_environment_plan,
+    resolve_environment_plan_with_tools_directory, run_dependency_installs,
+    runtime_requirement_status, scan_roots_text, update_versions_line, words,
 };
 use super::{Notification, UPDATE_RESULT_NOTIFICATION_DURATION};
 use super::{PROJECT_MANIFEST_SOURCE, plan_confirm_label, plan_window_title};
@@ -1426,4 +1426,52 @@ fn a_folder_too_long_for_windows_says_to_move_the_project() {
         super::ProcessFailure::SpawnFailed("Acesso negado. (os error 5)".into()).sentence(),
         "Não foi possível iniciar o processo."
     );
+}
+
+#[test]
+fn an_elixir_project_without_dependencies_does_not_ask_to_fetch_them() {
+    let nonce = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("localcodepilot-mix-{nonce}"));
+    let write = |path: &std::path::Path, contents: &str| {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contents).unwrap();
+    };
+
+    // What `mix new` creates: the example dependencies are comments.
+    let fresh = root.join("fresh");
+    write(
+        &fresh.join("mix.exs"),
+        "defmodule App.MixProject do\n  def project, do: [app: :app, deps: deps()]\n  def application, do: [mod: {App.Application, []}]\n  defp deps do\n    [\n      # {:dep_from_hexpm, \"~> 0.3.0\"},\n    ]\n  end\nend\n",
+    );
+    assert!(!mix_project_needs_dependencies(&fresh));
+
+    let with_hex = root.join("with-hex");
+    write(
+        &with_hex.join("mix.exs"),
+        "defp deps, do: [{:jason, \"~> 1.4\"}]\n",
+    );
+    assert!(mix_project_needs_dependencies(&with_hex));
+
+    // An umbrella fetches what its apps declare, not the links between them.
+    let umbrella = root.join("umbrella");
+    write(
+        &umbrella.join("mix.exs"),
+        "def project, do: [apps_path: \"apps\"]\n",
+    );
+    write(
+        &umbrella.join("apps").join("web").join("mix.exs"),
+        "defp deps, do: [{:core, in_umbrella: true}]\n",
+    );
+    assert!(!mix_project_needs_dependencies(&umbrella));
+    write(
+        &umbrella.join("apps").join("core").join("mix.exs"),
+        "defp deps, do: [{:plug, \"~> 1.16\"}]\n",
+    );
+    assert!(mix_project_needs_dependencies(&umbrella));
+
+    assert!(!mix_project_needs_dependencies(&root.join("missing")));
+    let _ = fs::remove_dir_all(root);
 }

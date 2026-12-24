@@ -594,7 +594,9 @@ pub struct LocalCodePilot {
     environment_plan_request: Option<(PathBuf, Receiver<Result<InstallationPlan, String>>)>,
     environment_plan_confirmation: Option<InstallationPlan>,
     /// Project commands waiting for their first-run confirmation (LCP-SEC-001).
-    command_confirmation: Option<command_trust::CommandConfirmation>,
+    /// Start confirmations waiting, shown one at a time: a second project never replaces the
+    /// first one's question.
+    command_confirmations: std::collections::VecDeque<command_trust::CommandConfirmation>,
     environment_path: Option<OsString>,
     laravel_migration: Option<LaravelMigration>,
     logo_texture: egui::TextureHandle,
@@ -781,7 +783,7 @@ impl LocalCodePilot {
             dependency_terminal: None,
             environment_plan_request: None,
             environment_plan_confirmation: None,
-            command_confirmation: None,
+            command_confirmations: Default::default(),
             environment_path,
             laravel_migration: None,
             logo_texture,
