@@ -2284,12 +2284,16 @@ fn detect_in_directory(path: &Path, found: &mut Vec<RuntimeKind>) {
     };
     let mut manifests = [false; RuntimeKind::ALL.len()];
     let mut sources = [0_u8; RuntimeKind::ALL.len()];
+    let mut entry_files = [false; RuntimeKind::ALL.len()];
     for entry in entries.flatten() {
         if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
             continue;
         }
         let name = entry.file_name();
         let name = name.to_string_lossy();
+        if let Some(runtime) = languages::from_entry_file(&name) {
+            entry_files[runtime.index()] = true;
+        }
         if let Some(runtime) = languages::from_manifest(&name) {
             manifests[runtime.index()] = true;
         } else if let Some(runtime) = Path::new(name.as_ref())
@@ -2312,7 +2316,7 @@ fn detect_in_directory(path: &Path, found: &mut Vec<RuntimeKind>) {
         .map(|language| language.kind)
         .filter(|runtime| {
             let count = sources[runtime.index()];
-            count >= 2 || (count == 1 && runtime.starts())
+            count >= 2 || (count == 1 && (runtime.starts() || entry_files[runtime.index()]))
         });
     for runtime in by_manifest.chain(by_source) {
         if !(is_flutter && runtime == RuntimeKind::Dart) && !found.contains(&runtime) {
@@ -2720,6 +2724,40 @@ version = "0.1.0"
             &monorepo,
             &monorepo.join("wordpress")
         ));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_conventional_entry_file_alone_tells_the_language() {
+        // T072: Perl, Lua, R and Julia did not count one file; a conventional entry does.
+        let root = std::env::temp_dir().join(format!(
+            "lcp-entry-language-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        for (file, runtime) in [
+            ("main.pl", RuntimeKind::Perl),
+            ("main.lua", RuntimeKind::Lua),
+            ("app.R", RuntimeKind::R),
+            ("main.jl", RuntimeKind::Julia),
+            ("main.py", RuntimeKind::Python),
+            ("main.rb", RuntimeKind::Ruby),
+        ] {
+            let folder = root.join(file.replace('.', "-"));
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join(file), "").unwrap();
+            assert_eq!(detect(&folder), [runtime], "{file}");
+            let project = Project::new(folder.clone(), detect(&folder));
+            assert_eq!(detect_processes(&project).len(), 1, "{file}");
+        }
+        // Any other single Perl file still says nothing.
+        let other = root.join("outro");
+        fs::create_dir_all(&other).unwrap();
+        fs::write(other.join("ferramenta.pl"), "").unwrap();
+        assert!(detect(&other).is_empty());
         fs::remove_dir_all(root).unwrap();
     }
 
