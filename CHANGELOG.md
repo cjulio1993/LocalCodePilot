@@ -6,6 +6,8 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ## [Não publicado]
 
+## [1.0.0-rc.3] - 2026-12-24
+
 ### Adicionado
 
 - **Reconstruir**, em Outras ações, para cada serviço cuja imagem o Compose constrói: refaz a imagem e atualiza o serviço, junto com os serviços que usam a mesma imagem (como os workers de uma API), depois de uma confirmação que lista quais entram. É o equivalente a `docker compose up -d --build <serviço>`.
@@ -536,7 +538,8 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 - Automação de release com pacote ZIP e arquivo de verificação SHA-256.
 - Etapa opcional de assinatura Authenticode por Microsoft Artifact Signing.
 
-[Não publicado]: https://github.com/cjulio1993/LocalCodePilot/compare/v1.0.0-rc.2...HEAD
+[Não publicado]: https://github.com/cjulio1993/LocalCodePilot/compare/v1.0.0-rc.3...HEAD
+[1.0.0-rc.3]: https://github.com/cjulio1993/LocalCodePilot/compare/v1.0.0-rc.2...v1.0.0-rc.3
 [1.0.0-rc.2]: https://github.com/cjulio1993/LocalCodePilot/compare/v1.0.0-rc.1...v1.0.0-rc.2
 [1.0.0-rc.1]: https://github.com/cjulio1993/LocalCodePilot/compare/v1.0.0-beta.1...v1.0.0-rc.1
 [1.0.0-beta.1]: https://github.com/cjulio1993/LocalCodePilot/compare/v1.0.0-alpha.3...v1.0.0-beta.1
