@@ -327,13 +327,17 @@ pub fn has_ambiguous_entry(project: &Project) -> bool {
 
 /// The candidates of each ambiguous language, for "Detalhes técnicos": "Perl: a.pl, b.pl".
 pub fn ambiguous_entries(project: &Project) -> Option<String> {
-    let lines = entries(project)
+    let mut lines = entries(project)
         .into_iter()
         .filter_map(|(runtime, entry)| match entry {
             Entry::Many(candidates) => Some(format!("{runtime}: {}", candidates.join(", "))),
             _ => None,
         })
         .collect::<Vec<_>>();
+    // Two applications among the subprojects of a Gradle build (T074).
+    if let crate::GradleRunnable::Several(names) = crate::gradle_runnable(&project.path) {
+        lines.push(format!("Gradle: {}", names.join(", ")));
+    }
     (!lines.is_empty()).then(|| lines.join("; "))
 }
 
