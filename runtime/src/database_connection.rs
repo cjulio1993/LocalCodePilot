@@ -460,6 +460,7 @@ pub fn test_remote_connection(
                     classify_mysql(error.code, &error.message)
                 }
                 Err(mysql_async::Error::Io(error)) => classify_error_chain(&error),
+                Err(mysql_async::Error::Driver(error)) => classify_mysql_driver(&error.to_string()),
                 Err(error) => ConnectionOutcome::Failed(error.to_string()),
             }
         }
@@ -566,6 +567,18 @@ fn classify_mysql(code: u16, message: &str) -> ConnectionOutcome {
 
 /// Walks the error and its sources: a refused connection anywhere in the chain means nothing
 /// listens on the address.
+/// A user that does not exist on MySQL 8.4+ and 9 gets the `sha256_password` plugin from
+/// the server, which the client does not speak: the login failed, the same as error 1045.
+/// Seen as "O banco de dados deste projeto não está rodando." on a second project of a
+/// server the app prepared, where its user was never created.
+fn classify_mysql_driver(message: &str) -> ConnectionOutcome {
+    if message.contains("Unknown authentication plugin") && message.contains("sha256_password") {
+        ConnectionOutcome::AccessDenied
+    } else {
+        ConnectionOutcome::Failed(message.to_owned())
+    }
+}
+
 fn classify_error_chain(error: &(dyn std::error::Error + 'static)) -> ConnectionOutcome {
     let mut current: Option<&(dyn std::error::Error + 'static)> = Some(error);
     while let Some(error) = current {
@@ -646,7 +659,10 @@ async fn mysql_login(
             }
             Err(mysql_async::Error::Io(error)) => Err(classify_error_chain(&error)),
             Err(mysql_async::Error::Driver(error)) => {
-                Err(ConnectionOutcome::Failed(error.to_string()))
+                match classify_mysql_driver(&error.to_string()) {
+                    ConnectionOutcome::AccessDenied => Ok(ConnectionOutcome::AccessDenied),
+                    outcome => Err(outcome),
+                }
             }
             Err(error) => Err(ConnectionOutcome::Failed(error.to_string())),
         }
@@ -917,6 +933,14 @@ mod tests {
         assert_eq!(classify_mysql(1045, ""), ConnectionOutcome::AccessDenied);
         assert_eq!(classify_mysql(1044, ""), ConnectionOutcome::AccessDenied);
         assert_eq!(classify_mysql(1049, ""), ConnectionOutcome::DatabaseMissing);
+        assert_eq!(
+            classify_mysql_driver("Unknown authentication plugin `sha256_password'."),
+            ConnectionOutcome::AccessDenied
+        );
+        assert!(matches!(
+            classify_mysql_driver("Unknown authentication plugin `other'."),
+            ConnectionOutcome::Failed(_)
+        ));
         assert_eq!(classify_mssql(18456, ""), ConnectionOutcome::AccessDenied);
         assert_eq!(classify_mssql(4060, ""), ConnectionOutcome::DatabaseMissing);
         assert_eq!(
