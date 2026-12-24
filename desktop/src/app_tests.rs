@@ -638,6 +638,37 @@ fn the_linux_card_names_the_package_of_the_distribution() {
 }
 
 #[test]
+fn prepares_the_manager_a_project_starts_with_even_without_dependencies() {
+    // `pnpm run dev` with nothing to install: "Preparar ambiente" used to find no step.
+    let project_path = PathBuf::from("project");
+    for manager in ["pnpm", "yarn"] {
+        let environment = ProjectEnvironment {
+            command_count: 1,
+            missing_programs: vec![manager.into()],
+            ..ProjectEnvironment::default()
+        };
+        let tools_directory = project_path.join("managed-tools");
+        let plan = resolve_environment_plan_with_tools_directory(
+            &project_path,
+            &environment,
+            Some(tools_directory.clone()),
+        )
+        .unwrap();
+        assert!(
+            plan.steps.iter().any(|step| matches!(
+                &step.kind,
+                InstallationStepKind::CreateCorepackShim { manager: name, .. } if name == manager
+            )),
+            "{manager}: {:?}",
+            plan.steps
+                .iter()
+                .map(|step| &step.label)
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
 fn prepares_pnpm_with_corepack_before_dependencies() {
     let project_path = PathBuf::from("project");
     let environment = ProjectEnvironment {
