@@ -24,6 +24,7 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ### Corrigido
 
+- Na primeira execução, projetos que compilam antes de rodar (Go, Rust, .NET, Java com Maven ou Gradle, Scala, Swift, entre outros) não são mais encerrados depois de 30 segundos: o app espera até 10 minutos e mostra "Preparando o projeto. A primeira execução pode levar alguns minutos.". Os demais servidores continuam esperando enquanto escrevem no log. Antes, a compilação era interrompida e o projeto ficava Com problema a cada tentativa.
 - Sites PHP com o `index.php` em `public/` e sem `artisan` (Slim, Mezzio ou um front controller próprio) passam a iniciar com `php -S localhost:8000 -t public`. Antes, o app pedia para definir o comando de início.
 - Uma pasta com um único arquivo de entrada conhecido (`main.py`, `app.py`, `main.rb`, `Main.java`, `main.pl`, `main.lua`, `main.jl`, `app.R` e similares) passa a aparecer em **Projetos** e inicia com **Iniciar**. Antes, ela não aparecia: a busca exigia um manifest ou dois arquivos da mesma linguagem. A busca continua nas subpastas dessa pasta.
 - Quando a porta de um projeto está com outro projeto que o próprio app iniciou, o aviso diz qual: "O projeto loja já está usando a porta 3000. Este projeto não iniciou." A ação principal passa a ser **Ver projeto {nome}**, que abre esse projeto (onde ele pode ser parado); nada é parado a partir do projeto bloqueado. O projeto só é nomeado quando o sistema confirma que o processo dono da porta pertence a ele. Antes, dizia "Outro programa".

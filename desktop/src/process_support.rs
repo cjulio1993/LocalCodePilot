@@ -790,3 +790,40 @@ pub(super) fn port_owner_detail(port: Port, owner: &PortOwner) -> String {
         ),
     }
 }
+
+/// Whether a command compiles the project before it runs, so its first start may take minutes
+/// with no line in the log: `go run`, `cargo run`, `dotnet run`, Maven, Gradle, sbt... (T073).
+pub(super) fn compiles_before_running(program: &str, args: &[String]) -> bool {
+    let program = Path::new(program)
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    let first = args.first().map(String::as_str).unwrap_or_default();
+    match program.as_str() {
+        "go" | "cargo" | "swift" | "cabal" | "stack" | "flutter" | "dart" => first == "run",
+        "dotnet" => matches!(first, "run" | "watch"),
+        "zig" => first == "build",
+        "mvn" | "mvnw" | "gradle" | "gradlew" | "sbt" | "mix" | "lein" | "clojure" | "clj"
+        | "julia" => true,
+        "java" => first.to_ascii_lowercase().ends_with(".java"),
+        _ => false,
+    }
+}
+
+/// Whether the wait for a starting process's port is over: a foreign listener or a silent
+/// process ends it after 30 s; a command that compiles, or one that keeps writing, may use the
+/// whole ceiling, counted from the click on Iniciar (T073).
+pub(super) fn start_wait_is_over(
+    elapsed: Duration,
+    silent: Duration,
+    compiles: bool,
+    foreign_listener: bool,
+) -> bool {
+    if elapsed >= PROCESS_START_CEILING {
+        return true;
+    }
+    if foreign_listener {
+        return elapsed >= PROCESS_START_TIMEOUT;
+    }
+    !compiles && silent >= PROCESS_START_TIMEOUT
+}

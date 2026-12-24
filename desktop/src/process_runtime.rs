@@ -320,6 +320,8 @@ impl LocalCodePilot {
                         urls: Vec::new(),
                         finished: false,
                         started_at: now,
+                        last_output_at: now,
+                        compiles: compiles_before_running(&process.program, &process.args),
                         last_health_check: now,
                         port_unavailable_since: None,
                         verified_listener: None,
@@ -728,6 +730,7 @@ impl LocalCodePilot {
                 }
             }
             while let Ok(line) = running.output.try_recv() {
+                running.last_output_at = Instant::now();
                 if !history_updates.contains(id) {
                     history_updates.push(id.clone());
                 }
@@ -896,13 +899,21 @@ impl LocalCodePilot {
                         port.value()
                     ));
                     ready_updates.push((id.clone(), port));
-                } else if now.duration_since(running.started_at) >= PROCESS_START_TIMEOUT {
+                } else if start_wait_is_over(
+                    now.duration_since(running.started_at),
+                    now.duration_since(running.last_output_at),
+                    running.compiles,
+                    running.foreign_listener.is_some(),
+                ) {
                     let failure = match &running.foreign_listener {
                         Some(owner) => ProcessFailure::PortTaken {
                             port,
                             owner: Some(owner.clone()),
                         },
-                        None => ProcessFailure::NoResponse(port),
+                        None => ProcessFailure::NoResponse {
+                            port,
+                            waited: now.duration_since(running.started_at),
+                        },
                     };
                     let reason = match &running.foreign_listener {
                         Some(owner) => {

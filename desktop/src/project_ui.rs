@@ -266,6 +266,9 @@ pub(super) struct ProjectFacts<'a> {
     /// The preparation running or last run installs the C/C++ compiler (T033.03).
     pub preparing_compiler: bool,
     pub starting: bool,
+    /// A process has been starting for more than 30 s without its port: it is still preparing,
+    /// usually a first compilation (T073).
+    pub preparing_start: bool,
     /// Steps before the program are running (compile before run, T028.02).
     pub building: bool,
     pub running: bool,
@@ -657,7 +660,11 @@ fn decide(facts: &ProjectFacts<'_>) -> ProjectSummary {
         return summary(
             DiagnosticRule::Starting,
             ProjectState::Starting,
-            Some("Iniciando os serviços".into()),
+            Some(if facts.preparing_start {
+                "Preparando o projeto. A primeira execução pode levar alguns minutos.".into()
+            } else {
+                "Iniciando os serviços".into()
+            }),
             PrimaryAction::ViewLogs,
         );
     }
@@ -1227,6 +1234,16 @@ impl LocalCodePilot {
             starting: processes
                 .iter()
                 .any(|process| process.state == ProcessState::Starting),
+            preparing_start: processes.iter().any(|process| {
+                process.state == ProcessState::Starting
+                    && self
+                        .managed
+                        .running
+                        .get(&process.id)
+                        .is_some_and(|running| {
+                            running.started_at.elapsed() >= super::PROCESS_START_TIMEOUT
+                        })
+            }),
             building: processes
                 .iter()
                 .any(|process| self.managed.builds.contains_key(&process.id)),
@@ -2714,6 +2731,7 @@ mod tests {
             dependency_install: None,
             preparing_compiler: false,
             starting: false,
+            preparing_start: false,
             building: false,
             running: false,
             failed_process: None,
@@ -3142,7 +3160,10 @@ mod tests {
         assert_eq!(summarize_project(&failed).state, ProjectState::Running);
 
         for failure in [
-            ProcessFailure::NoResponse(Port::new(5173).unwrap()),
+            ProcessFailure::NoResponse {
+                port: Port::new(5173).unwrap(),
+                waited: Duration::from_secs(30),
+            },
             ProcessFailure::ClosedBeforeReady,
             ProcessFailure::PortLost(Port::new(5173).unwrap()),
             ProcessFailure::Exited,
@@ -3519,6 +3540,25 @@ mod tests {
         );
         assert_eq!(summary.primary, PrimaryAction::Details);
         assert!(!can_retry(&summary));
+    }
+
+    #[test]
+    fn a_long_start_says_the_project_is_preparing() {
+        // T073: after 30 s without the port, a first compilation is the usual cause.
+        let environment = ready();
+        let mut starting = facts(&environment);
+        starting.starting = true;
+        let summary = summarize_project(&starting);
+        assert_eq!(summary.state, ProjectState::Starting);
+        assert_eq!(summary.reason.as_deref(), Some("Iniciando os serviços"));
+        starting.preparing_start = true;
+        let summary = summarize_project(&starting);
+        assert_eq!(summary.state, ProjectState::Starting);
+        assert_eq!(
+            summary.reason.as_deref(),
+            Some("Preparando o projeto. A primeira execução pode levar alguns minutos.")
+        );
+        assert_eq!(summary.primary, PrimaryAction::ViewLogs);
     }
 
     #[test]

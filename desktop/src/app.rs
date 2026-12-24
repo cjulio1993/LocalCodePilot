@@ -137,7 +137,12 @@ const NOTIFICATION_DURATION: Duration = Duration::from_millis(4_200);
 const NOTIFICATION_FADE: Duration = Duration::from_millis(1_000);
 const UPDATE_RESULT_NOTIFICATION_DURATION: Duration = Duration::from_secs(12);
 const NOTIFICATION_MAX_WIDTH: f32 = 420.0;
+/// How long a starting process may stay silent without opening its port (T073: the wait is
+/// renewed by each log line).
 const PROCESS_START_TIMEOUT: Duration = Duration::from_secs(30);
+/// The longest wait for the port, from the click on Iniciar. Commands that compile before
+/// running (`go run`, `cargo run`...) may use all of it, silent or not (T073).
+const PROCESS_START_CEILING: Duration = Duration::from_secs(600);
 const PROCESS_START_CHECK_INTERVAL: Duration = Duration::from_millis(500);
 const PROCESS_HEALTH_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 const PROCESS_PORT_LOSS_GRACE: Duration = Duration::from_secs(6);

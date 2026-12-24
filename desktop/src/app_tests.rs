@@ -1184,3 +1184,103 @@ fn step_commands_are_shown_without_the_verbatim_prefix() {
         InstallationStepKind::Command { program: kept, .. } if *kept == program
     ));
 }
+
+#[test]
+fn a_first_compilation_is_not_cut_short_by_the_start_wait() {
+    use std::time::Duration;
+    // T073: `go run .` was killed after 30 s while it compiled, before any log line.
+    use super::{
+        PROCESS_START_CEILING, PROCESS_START_TIMEOUT, compiles_before_running, start_wait_is_over,
+    };
+    let args = |list: &[&str]| list.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
+    for (program, arguments) in [
+        ("go", &["run", "."][..]),
+        ("cargo", &["run"][..]),
+        ("dotnet", &["watch"][..]),
+        ("proj/mvnw.cmd", &["spring-boot:run"][..]),
+        ("gradlew", &["bootRun"][..]),
+        ("sbt", &["run"][..]),
+        ("swift", &["run"][..]),
+        ("zig", &["build", "run"][..]),
+        ("java", &["Main.java"][..]),
+    ] {
+        assert!(
+            compiles_before_running(program, &args(arguments)),
+            "{program}"
+        );
+    }
+    for (program, arguments) in [
+        ("node", &["index.js"][..]),
+        ("npm", &["run", "dev"][..]),
+        ("php", &["-S", "localhost:8000"][..]),
+        ("go", &["version"][..]),
+        ("python", &["main.py"][..]),
+    ] {
+        assert!(
+            !compiles_before_running(program, &args(arguments)),
+            "{program}"
+        );
+    }
+
+    let minute = Duration::from_secs(60);
+    // A compiling command waits, silent, until the ceiling counted from Iniciar.
+    assert!(!start_wait_is_over(5 * minute, 5 * minute, true, false));
+    assert!(start_wait_is_over(
+        PROCESS_START_CEILING,
+        PROCESS_START_CEILING,
+        true,
+        false
+    ));
+    // Any other command fails after 30 s of silence, as before...
+    assert!(start_wait_is_over(
+        PROCESS_START_TIMEOUT,
+        PROCESS_START_TIMEOUT,
+        false,
+        false
+    ));
+    // ...but keeps waiting while it writes to the log, never past the ceiling.
+    assert!(!start_wait_is_over(
+        3 * minute,
+        Duration::from_secs(2),
+        false,
+        false
+    ));
+    assert!(start_wait_is_over(
+        PROCESS_START_CEILING,
+        Duration::from_secs(1),
+        false,
+        false
+    ));
+    // Another program on the reserved port is told after 30 s, compiling or not.
+    assert!(start_wait_is_over(
+        PROCESS_START_TIMEOUT,
+        Duration::ZERO,
+        true,
+        true
+    ));
+}
+
+#[test]
+fn a_start_that_waited_minutes_says_how_long() {
+    use super::process_state::ProcessFailure;
+    use localcodepilot_core::ports::Port;
+    use std::time::Duration;
+    let port = Port::new(3103).unwrap();
+    let quick = ProcessFailure::NoResponse {
+        port,
+        waited: Duration::from_secs(30),
+    };
+    assert_eq!(
+        quick.sentence(),
+        "O servidor não respondeu na porta 3103 a tempo. Veja os logs para investigar."
+    );
+    let long = ProcessFailure::NoResponse {
+        port,
+        waited: Duration::from_secs(600),
+    };
+    assert_eq!(
+        long.sentence(),
+        "O servidor não respondeu na porta 3103 após 10 minutos. Veja os logs para investigar."
+    );
+    assert_eq!(long.details(), ["Tempo de espera pela porta: 600 segundos"]);
+}
