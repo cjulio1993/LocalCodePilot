@@ -8,6 +8,7 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ### Alterado
 
+- **Parar** de um projeto com mais de um ambiente Compose rodando (por exemplo, a raiz e o frontend) para todos, depois de uma única confirmação que lista o que para em cada ambiente; antes, o botão mandava escolher na página do projeto.
 - **Iniciar** de um projeto com Compose sobe todos os serviços, inclusive os que ficam atrás de um perfil (`profiles`): antes, um `compose up` sem perfil deixava esses serviços parados. Quando há perfis, o Resumo diz "Roda com containers, incluindo os perfis opcionais".
 - Com mais de um arquivo Compose no mesmo projeto (por exemplo, um na raiz e outro no frontend), **Iniciar** sobe um depois do outro, em vez de mandar você para a página do projeto.
 - **Iniciar** containers roda sem a janela de confirmação. A proteção contra conflito de nomes do Compose continua sendo conferida antes de executar; **Parar** continua mostrando o que será parado.
@@ -19,6 +20,7 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ### Corrigido
 
+- A confirmação de **Parar** dizia que os serviços de perfis opcionais continuariam rodando, mas, como o app passa todos os perfis ao Compose, eles também param. A confirmação passa a listá-los entre os que serão parados.
 - Arquivos Compose com `include:` deixam de aparecer com erro: os serviços incluídos são lidos, e um arquivo incluído não vira um ambiente à parte.
 - `COMPOSE_FILE` no `.env` da pasta é respeitado: o app deixa o Compose escolher os arquivos, como no terminal.
 - O override (`compose.override.yaml`) também entra na lista de serviços, perfis e builds.

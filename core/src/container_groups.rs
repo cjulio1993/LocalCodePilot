@@ -92,14 +92,12 @@ pub enum EnvironmentState {
 /// Why a running service is out of reach of `compose stop`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeepReason {
-    OptionalProfile,
     NotInFile,
 }
 
 impl KeepReason {
     pub fn label(self) -> &'static str {
         match self {
-            Self::OptionalProfile => "perfil opcional",
             Self::NotInFile => "não está mais no arquivo",
         }
     }
@@ -173,9 +171,9 @@ impl EnvironmentGroup<'_> {
         engines
     }
 
-    /// What `compose stop` on `engine` reaches, as tested on Docker Compose with both engines:
-    /// only services of the file without a profile. Running services of an optional profile
-    /// and containers the file no longer declares keep running. `None` when that cannot be
+    /// What `compose stop` on `engine` reaches, as tested on Docker Compose with both engines.
+    /// The app passes every profile to Compose (T067), so every service of the file is
+    /// reached; containers the file no longer declares keep running. `None` when that cannot be
     /// stated: no name confirmed by Compose, a paused service, or containers of this
     /// environment up on the other engine.
     pub fn stop_scope(&self, engine: ContainerEngine) -> Option<StopScope> {
@@ -199,20 +197,13 @@ impl EnvironmentGroup<'_> {
             if state == ServiceState::Paused {
                 return None;
             }
-            let reached = row
-                .declared
-                .is_some_and(|service| service.profiles.is_empty());
+            let reached = row.declared.is_some();
             match (state.is_active(), reached) {
                 (true, true) => scope.will_stop.push(row.name.clone()),
                 (false, true) => scope.already_stopped.push(row.name.clone()),
-                (true, false) => scope.keeps_running.push((
-                    row.name.clone(),
-                    if row.declared.is_some() {
-                        KeepReason::OptionalProfile
-                    } else {
-                        KeepReason::NotInFile
-                    },
-                )),
+                (true, false) => scope
+                    .keeps_running
+                    .push((row.name.clone(), KeepReason::NotInFile)),
                 (false, false) => {}
             }
         }
@@ -598,7 +589,7 @@ mod tests {
     /// stopped `web` only; `extra` (optional profile) and `old` (removed from the file) kept
     /// running.
     #[test]
-    fn stop_reaches_only_services_of_the_file_without_a_profile() {
+    fn stop_reaches_every_service_of_the_file_profiles_included() {
         let catalog = [("app", Path::new("C:/dev/app"))];
         let mut file = environment("C:/dev/app", &["web", "extra", "db"]);
         file.services[1].profiles = vec!["extra".into()];
@@ -621,12 +612,9 @@ mod tests {
         assert_eq!(
             scope(&containers, &names),
             Some(StopScope {
-                will_stop: vec!["web".into()],
+                will_stop: vec!["web".into(), "extra".into()],
                 already_stopped: vec!["db".into()],
-                keeps_running: vec![
-                    ("extra".into(), KeepReason::OptionalProfile),
-                    ("old".into(), KeepReason::NotInFile),
-                ],
+                keeps_running: vec![("old".into(), KeepReason::NotInFile)],
             })
         );
 

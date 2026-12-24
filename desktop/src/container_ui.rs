@@ -738,18 +738,54 @@ fn exit_code(status: &str) -> Option<i64> {
     rest.split(')').next()?.trim().parse().ok()
 }
 
-/// Puts starts in line behind the running command, once each: a second click on the same
+/// One environment of a project's "Parar": how O que roda names it, its stop and what the
+/// stop reaches (T068).
+#[derive(Debug, Clone)]
+pub(super) struct CardStop {
+    pub label: String,
+    pub command: ContainerCommand,
+    pub scope: StopScope,
+}
+
+/// "Parar" of a project with more than one environment up, waiting for confirmation.
+pub(super) struct StopAll {
+    project: String,
+    stops: Vec<CardStop>,
+}
+
+/// A container command waiting for the one running (T067, T068).
+#[derive(Debug, Clone, PartialEq)]
+struct Queued {
+    command: ContainerCommand,
+    /// A start tried again is not tried a third time.
+    retried: bool,
+    /// What to tell when it finishes, like the summary of a stop.
+    done_message: Option<String>,
+}
+
+impl Queued {
+    fn new(command: ContainerCommand) -> Self {
+        Self {
+            command,
+            retried: false,
+            done_message: None,
+        }
+    }
+}
+
+/// Puts commands in line behind the running one, once each: a second click on the same
 /// Iniciar does not run it twice. Tells whether anything was added.
-fn queue_starts(
-    queue: &mut std::collections::VecDeque<(ContainerCommand, bool)>,
+fn queue_commands(
+    queue: &mut std::collections::VecDeque<Queued>,
     current: Option<&ContainerCommand>,
-    commands: impl IntoIterator<Item = ContainerCommand>,
+    items: impl IntoIterator<Item = Queued>,
 ) -> bool {
     let mut added = false;
-    for command in commands {
-        let known = current == Some(&command) || queue.iter().any(|(queued, _)| *queued == command);
+    for item in items {
+        let known = current == Some(&item.command)
+            || queue.iter().any(|queued| queued.command == item.command);
         if !known {
-            queue.push_back((command, false));
+            queue.push_back(item);
             added = true;
         }
     }
@@ -972,7 +1008,9 @@ pub(super) struct ContainerState {
     /// The other environments of a project that one Iniciar starts, run one after the
     /// other, and the starts asked while a command was running (T067). A start tried
     /// again is marked, so it is not tried a third time.
-    queue: std::collections::VecDeque<(ContainerCommand, bool)>,
+    queue: std::collections::VecDeque<Queued>,
+    /// "Parar" of every environment of a project, waiting for confirmation (T068).
+    stop_all: Option<StopAll>,
     /// After a start, the containers are read again a few seconds later (T067).
     start_check: Option<StartCheck>,
     /// Folders of the environments whose Iniciar failed even after trying again; cleared
@@ -1008,6 +1046,7 @@ impl Default for ContainerState {
             confirmation: None,
             execution: None,
             queue: std::collections::VecDeque::new(),
+            stop_all: None,
             failed_starts: Vec::new(),
             start_check: None,
             error: None,
@@ -1510,7 +1549,10 @@ impl LocalCodePilot {
         };
         self.container_state
             .queue
-            .extend(again.map(|command| (command, true)));
+            .extend(again.map(|command| Queued {
+                retried: true,
+                ..Queued::new(command)
+            }));
         self.start_container_execution(first);
         if let Some(session) = &mut self.container_state.execution {
             session.retried = true;
@@ -1877,11 +1919,8 @@ impl LocalCodePilot {
                         .into(),
                 );
             }
-        } else if next && let Some((command, retried)) = self.container_state.queue.pop_front() {
-            self.start_container_execution(command);
-            if let Some(session) = &mut self.container_state.execution {
-                session.retried = retried;
-            }
+        } else if next && let Some(item) = self.container_state.queue.pop_front() {
+            self.run_queued(item);
         }
         if refresh_after_action {
             self.refresh_after_container_action(ctx.clone());
@@ -2216,9 +2255,17 @@ impl LocalCodePilot {
         }
     }
 
-    /// Starts every environment of a project, one after the other (T067). While another
-    /// container command runs, the starts wait for it in line instead of replacing it.
-    pub(super) fn start_container_commands(&mut self, commands: Vec<ContainerCommand>) {
+    fn run_queued(&mut self, item: Queued) {
+        self.start_container_execution(item.command);
+        if let Some(session) = &mut self.container_state.execution {
+            session.retried = item.retried;
+            session.done_message = item.done_message;
+        }
+    }
+
+    /// Runs commands one after the other (T067, T068). While another container command
+    /// runs, they wait for it in line instead of replacing it. Tells whether they wait.
+    fn run_container_commands(&mut self, items: Vec<Queued>) -> bool {
         let current = self
             .container_state
             .execution
@@ -2226,15 +2273,26 @@ impl LocalCodePilot {
             .filter(|session| session.execution.is_some())
             .map(|session| session.command.clone());
         let running = current.is_some();
-        let mut commands = commands.into_iter();
+        let mut items = items.into_iter();
         if !running {
-            let Some(first) = commands.next() else {
-                return;
+            let Some(first) = items.next() else {
+                return false;
             };
-            self.confirm_container_command(first);
+            self.run_queued(first);
         }
-        let waiting = queue_starts(&mut self.container_state.queue, current.as_ref(), commands);
-        if running && waiting {
+        let waiting = queue_commands(&mut self.container_state.queue, current.as_ref(), items);
+        running && waiting
+    }
+
+    /// Starts every environment of a project, one after the other (T067). A start runs at
+    /// once: it removes nothing, and the Compose protection is checked again when it runs.
+    pub(super) fn start_container_commands(&mut self, commands: Vec<ContainerCommand>) {
+        debug_assert!(
+            commands
+                .iter()
+                .all(|command| !needs_confirmation(command.action))
+        );
+        if self.run_container_commands(commands.into_iter().map(Queued::new).collect()) {
             self.notify(
                 "Os containers deste projeto vão iniciar quando o comando em andamento terminar.",
             );
@@ -2261,9 +2319,9 @@ impl LocalCodePilot {
         environment.stop_scope(engine)
     }
 
-    /// The stop a project card can confirm on its own: one environment up on one engine,
-    /// allowed by the Compose checks, whose stop reaches at least one service.
-    pub(super) fn card_container_stop(&self, root: &Path) -> Option<ContainerCommand> {
+    /// The stops a project card can confirm on its own: every environment up, each on one
+    /// engine, allowed by the Compose checks, and at least one service reached (T068).
+    pub(super) fn card_container_stop(&self, root: &Path) -> Option<Vec<CardStop>> {
         let catalog = self.container_catalog();
         let names = self.compose_name_map();
         let overview = self.container_overview(&catalog, &names);
@@ -2297,38 +2355,177 @@ impl LocalCodePilot {
         &self,
         overview: &ContainerOverview,
         root: &Path,
-    ) -> Option<ContainerCommand> {
+    ) -> Option<Vec<CardStop>> {
         let group = overview
             .projects
             .iter()
             .find(|group| same_folder(group.root, root))?;
-        let mut up = group
+        let mut stops = Vec::new();
+        for environment in group
             .environments
             .iter()
-            .filter(|environment| !environment.engines_in_use().is_empty());
-        let environment = up.next()?;
-        if up.next().is_some() {
-            return None;
-        }
-        let [engine] = environment.engines_in_use()[..] else {
-            return None;
-        };
-        let scope = self.environment_stop_scope(environment, engine)?;
-        let (ready, compose) = self.engine_readiness(engine);
-        let directory = &environment.project.directory;
-        let safety = self.compose_environment_safety(directory, engine);
-        if scope.will_stop.is_empty()
-            || !ready
-            || !compose
-            || guard_environment_action(ContainerAction::Stop, &safety, directory).is_err()
+            .filter(|environment| !environment.engines_in_use().is_empty())
         {
-            return None;
+            // Anything that cannot be stated sends the person to choose in O que roda.
+            let [engine] = environment.engines_in_use()[..] else {
+                return None;
+            };
+            let scope = self.environment_stop_scope(environment, engine)?;
+            let (ready, compose) = self.engine_readiness(engine);
+            let directory = &environment.project.directory;
+            let safety = self.compose_environment_safety(directory, engine);
+            if !ready
+                || !compose
+                || guard_environment_action(ContainerAction::Stop, &safety, directory).is_err()
+            {
+                return None;
+            }
+            if scope.will_stop.is_empty() {
+                // Nothing this stop reaches, but something that would keep running unseen.
+                if !scope.keeps_running.is_empty() {
+                    return None;
+                }
+                continue;
+            }
+            let command = environment
+                .project
+                .proposed_commands(engine)
+                .into_iter()
+                .find(|command| command.action == ContainerAction::Stop)?;
+            let folder = group.relative_folder(environment);
+            stops.push(CardStop {
+                label: if folder.is_empty() {
+                    "Pasta do projeto".to_owned()
+                } else {
+                    format!("{folder}/")
+                },
+                command,
+                scope,
+            });
         }
-        environment
-            .project
-            .proposed_commands(engine)
-            .into_iter()
-            .find(|command| command.action == ContainerAction::Stop)
+        (!stops.is_empty()).then_some(stops)
+    }
+
+    /// "Parar" of a project's row or page: one environment opens the usual confirmation;
+    /// several open one confirmation for all of them (T068).
+    pub(super) fn request_card_stop(&mut self, project: String, mut stops: Vec<CardStop>) {
+        if stops.len() == 1 {
+            let stop = stops.remove(0);
+            self.confirm_container_command(stop.command);
+        } else if !stops.is_empty() {
+            self.container_state.stop_all = Some(StopAll { project, stops });
+        }
+    }
+
+    /// The confirmation of "Parar" for every environment of a project (T068).
+    pub(super) fn stop_all_confirmation(&mut self, ctx: &egui::Context) {
+        let Some(stop_all) = &self.container_state.stop_all else {
+            return;
+        };
+        let mut confirm = false;
+        let mut cancel = false;
+        egui::Window::new(format!("Parar todos os ambientes de {}?", stop_all.project))
+            .id(egui::Id::unique("container-stop-all-confirmation"))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.set_width((ctx.content_rect().width() - 48.0).clamp(240.0, 520.0));
+                ui.label(format!(
+                    "{} ambientes serão parados, um depois do outro. Os volumes não serão removidos.",
+                    stop_all.stops.len()
+                ));
+                ui.label(
+                    RichText::new("Esta ação altera o ambiente de containers do projeto.")
+                        .color(theme::WARNING),
+                );
+                for stop in &stop_all.stops {
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(&stop.label).strong());
+                    ui.label(format!(
+                        "Serão parados: {}",
+                        join_names(&stop.scope.will_stop)
+                    ));
+                    if !stop.scope.already_stopped.is_empty() {
+                        ui.label(
+                            RichText::new(format!(
+                                "Já estão parados: {}",
+                                join_names(&stop.scope.already_stopped)
+                            ))
+                            .color(theme::MUTED),
+                        );
+                    }
+                    if !stop.scope.keeps_running.is_empty() {
+                        let kept = stop
+                            .scope
+                            .keeps_running
+                            .iter()
+                            .map(|(name, reason)| format!("{name} ({})", reason.label()))
+                            .collect::<Vec<_>>();
+                        ui.label(
+                            RichText::new(format!(
+                                "Continuarão rodando: {}. Para parar, use Outras ações em O que roda.",
+                                join_names(&kept)
+                            ))
+                            .color(theme::WARNING),
+                        );
+                    }
+                }
+                ui.add_space(4.0);
+                if notice::disclosure(
+                    ui,
+                    egui::Id::unique("container-stop-all-details"),
+                    "Detalhes técnicos",
+                    false,
+                ) {
+                    for stop in &stop_all.stops {
+                        notice::detail_line(ui, &format!("{}:", stop.label));
+                        ui.label(RichText::new(stop.command.display()).monospace());
+                        for line in confirmation_location(&stop.command) {
+                            ui.add(
+                                egui::Label::new(RichText::new(line).monospace().size(10.0))
+                                    .wrap(),
+                            );
+                        }
+                    }
+                }
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Cancelar").clicked() {
+                        cancel = true;
+                    }
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new("Parar todos").color(Color32::WHITE).strong(),
+                            )
+                            .fill(theme::PRIMARY_FILL),
+                        )
+                        .clicked()
+                    {
+                        confirm = true;
+                    }
+                });
+            });
+        if cancel {
+            self.container_state.stop_all = None;
+        }
+        if confirm && let Some(stop_all) = self.container_state.stop_all.take() {
+            let items = stop_all
+                .stops
+                .into_iter()
+                .map(|stop| Queued {
+                    done_message: Some(format!("{}: {}", stop.label, stop_summary(&stop.scope))),
+                    ..Queued::new(stop.command)
+                })
+                .collect();
+            if self.run_container_commands(items) {
+                self.notify(
+                    "Os containers deste projeto vão parar quando o comando em andamento terminar.",
+                );
+            }
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
     }
 
     /// What "Iniciar" of a project's row or page does for its containers (T038.02): the same
@@ -3399,20 +3596,20 @@ mod tests {
         let mut queue = std::collections::VecDeque::new();
         let running = start("raiz");
         // Another project: both of its environments wait, in order.
-        assert!(queue_starts(
+        assert!(queue_commands(
             &mut queue,
             Some(&running),
-            [start("outro"), start("outro-front")]
+            [start("outro"), start("outro-front")].map(Queued::new)
         ));
         // A second click: the running start and the queued ones are not added again.
-        assert!(!queue_starts(
+        assert!(!queue_commands(
             &mut queue,
             Some(&running),
-            [running.clone(), start("outro")]
+            [running.clone(), start("outro")].map(Queued::new)
         ));
         let folders: Vec<_> = queue
             .iter()
-            .map(|(command, retried)| (command.working_directory.clone(), *retried))
+            .map(|item| (item.command.working_directory.clone(), item.retried))
             .collect();
         assert_eq!(
             folders,
