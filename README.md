@@ -21,7 +21,7 @@
 O LocalCodePilot é um aplicativo para desenvolvedores, do júnior ao especialista, que encontra os projetos do seu computador e cuida de rodá-los por você:
 
 - **Encontra seus projetos sozinho** e reconhece a linguagem e o framework de cada um.
-- **Prepara o que falta:** instala as dependências do projeto e, quando a linguagem nem está instalada, oferece instalá-la com um clique.
+- **Prepara o que falta:** instala as dependências do projeto. No Windows, quando a linguagem nem está instalada, oferece instalá-la com um clique para Python, PHP, Java, Node.js, Bun, Go, Dart, Clojure (com `deps.edn`), Haskell (com `stack.yaml`) e Zig. Nas outras linguagens, o cartão diz qual programa instalar.
 - **Inicia, mostra o endereço e abre o site.** Se algo der errado (uma porta ocupada, um programa que fechou), diz o motivo em português e oferece **Tentar de novo**. Em **Detalhes técnicos**, "Por que este diagnóstico?" mostra a regra aplicada e o que o app encontrou; o que ele não verificou aparece como "não verificado", sem causa presumida ([regras e precedência](docs/DETALHES-TECNICOS.md#diagnóstico-do-cartão-regras-e-precedência)). Para pedir suporte, **Exportar diagnóstico**, também em **Detalhes técnicos**, salva um arquivo `.json` com o estado, a regra, o que foi encontrado, os comandos, os requisitos e os bancos. O arquivo não leva logs, `.env` nem manifestos; senhas, tokens, chaves, usuário e senha em endereços e caminhos pessoais são mascarados, e o que ainda parecer sensível é omitido. A máscara cobre formatos conhecidos ([formato do arquivo](docs/DETALHES-TECNICOS.md#exportar-diagnóstico)): confira o arquivo antes de compartilhá-lo. Se o app ficar lento ou parar de responder, o arquivo `lentidao.log`, na pasta de configurações (no Windows, `%APPDATA%\LocalCodePilot`), mostra quanto tempo cada etapa levou, sem caminhos nem nomes de projetos; envie-o junto.
 - **Também cuida de containers** (Docker e Podman), com proteção para um projeto não mexer nos containers de outro.
 - **Testa o banco de dados do projeto** com os dados de acesso dele e, no Windows, prepara o servidor de banco quando falta (veja [Bancos de dados](#bancos-de-dados)).
@@ -97,7 +97,7 @@ O que acontece ao clicar em **Iniciar**. A tabela descreve o comportamento do ap
 | C/C++ com um único Makefile que tem uma única regra `run` (macOS e Linux) | `make run`; a confirmação mostra as regras que ele executa (os pré-requisitos de `run` e o próprio `run`) | o `make` e o compilador precisam estar instalados |
 | Outras linguagens (C/C++ com Makefile sem alvo `run`, ou no Windows…) e projetos com mais de uma entrada possível | o comando que você definir uma vez; o cartão diz por que precisa dele | — |
 
-Quando uma linguagem não está instalada, **Preparar ambiente** usa o `winget` do Windows. Nas linhas em negrito, a instalação foi validada de ponta a ponta. Para Python, Java, PHP, Node.js, Go e Dart, a instalação pelo app ainda está em validação.
+Quando Python, PHP, Java, Node.js, Bun, Go, Dart, Clojure (com `deps.edn`), Haskell (com `stack.yaml`) ou Zig não está instalado, **Preparar ambiente** usa o `winget` do Windows. Nas demais linguagens da tabela, instale a linguagem antes: o cartão diz qual programa falta (por exemplo, "Instale: ruby"). Nas linhas em negrito, a instalação foi validada de ponta a ponta. Para Python, Java, PHP, Node.js, Go e Dart, a instalação pelo app ainda está em validação.
 
 ### Bancos de dados
 
@@ -162,7 +162,7 @@ O CI verifica advisories de segurança (RustSec) e licenças das dependências R
 LocalCodePilot is an app for developers, from junior to expert, that finds the projects on your computer and takes care of running them for you:
 
 - **Finds your projects on its own** and recognizes each one's language and framework.
-- **Prepares what is missing:** installs the project's dependencies and, when the language itself is not installed, offers to install it with one click.
+- **Prepares what is missing:** installs the project's dependencies. On Windows, when the language itself is not installed, it offers to install it with one click for Python, PHP, Java, Node.js, Bun, Go, Dart, Clojure (with `deps.edn`), Haskell (with `stack.yaml`), and Zig. For other languages, the card says which program to install.
 - **Starts the project, shows its address, and opens the site.** When something goes wrong (a port in use, a program that closed), it tells you why and offers **Try again**. Under **Detalhes técnicos** (technical details), "Por que este diagnóstico?" (why this diagnosis) shows the rule that applied and what the app found; anything it did not check is shown as "não verificado" (not verified), never as a presumed cause ([rules and precedence](docs/DETALHES-TECNICOS.md#card-diagnosis-rules-and-precedence)). To ask for support, **Exportar diagnóstico** (export diagnosis), also under **Detalhes técnicos**, saves a `.json` file with the state, the rule, what was found, the commands, the requirements, and the databases. The file carries no logs, `.env` files, or manifests; passwords, tokens, keys, users and passwords in addresses, and personal paths are masked, and anything that still looks sensitive is left out. The masking covers known formats ([file format](docs/DETALHES-TECNICOS.md#export-diagnosis)): review the file before sharing it. If the app gets slow or stops responding, the `lentidao.log` file in the settings folder (on Windows, `%APPDATA%\LocalCodePilot`) shows how long each step took, without paths or project names; send it along.
 - **Also handles containers** (Docker and Podman), with protection so one project does not touch another project's containers.
 - **Tests the project's database** with the project's own credentials and, on Windows, prepares the database server when it is missing (see [Databases](#databases)).
@@ -238,7 +238,7 @@ What happens when you click **Start**. The table describes app behavior; end-to-
 | C/C++ with a single Makefile that has a single `run` rule (macOS and Linux) | `make run`; the confirmation shows the rules it runs (the prerequisites of `run` and `run` itself) | `make` and a compiler must be installed |
 | Other languages (C/C++ with a Makefile without a `run` target, or on Windows…) and projects with more than one possible entry | the command you define once; the card says why it is needed | — |
 
-When a language is not installed, **Prepare environment** uses Windows' `winget`. Installation was validated end to end for the rows in bold. For Python, Java, PHP, Node.js, Go, and Dart, installation by the app is still being validated.
+When Python, PHP, Java, Node.js, Bun, Go, Dart, Clojure (with `deps.edn`), Haskell (with `stack.yaml`), or Zig is not installed, **Prepare environment** uses Windows' `winget`. For the other languages in the table, install the language first: the card says which program is missing (for example, "Instale: ruby", install ruby). Installation was validated end to end for the rows in bold. For Python, Java, PHP, Node.js, Go, and Dart, installation by the app is still being validated.
 
 ### Databases
 

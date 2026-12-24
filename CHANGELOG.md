@@ -24,6 +24,8 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ### Corrigido
 
+- **Atualizar** passa a reler o PATH do Windows. Antes, uma linguagem instalada com o app aberto (fora dele) só aparecia depois de reabrir o app, e o cartão continuava dizendo "Instale: cabal".
+- O README e a **Ajuda** diziam que o app oferece instalar qualquer linguagem que falte. No Windows, isso vale para Python, PHP, Java, Node.js, Bun, Go, Dart, Clojure (com `deps.edn`), Haskell (com `stack.yaml`) e Zig; nas outras, o cartão diz qual programa instalar.
 - Num projeto cujo caminho passa de 260 caracteres, o Windows recusa iniciar programas ("O nome do diretório é inválido"). Em vez de uma orientação genérica, o app passa a dizer: "O Windows não conseguiu executar o projeto porque o caminho da pasta é longo demais nesta configuração. Mova o projeto para uma pasta com caminho mais curto, como C:\projetos, e tente de novo."
 - **Iniciar** e **Reiniciar** de um único processo em **O que roda**, num projeto com banco de dados, passam pela mesma verificação do **Iniciar** do projeto: o banco precisa aceitar o login e as migrations pendentes são confirmadas antes. Antes, o processo chegava a **Rodando** com o banco parado.
 - Projetos R deixam de parar com "Erro fatal: 'R_TempDir' contains space" no Windows quando o nome do usuário tem espaço: o `Rscript` passa a usar uma pasta temporária sem espaços, uma por usuário e acessível só a ele, em `C:\ProgramData\LocalCodePilot\r-tmp`. Se a pasta não puder ser criada ou protegida, o projeto mostra **Com problema** e o log diz qual etapa falhou.

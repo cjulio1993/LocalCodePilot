@@ -1042,10 +1042,12 @@ impl LocalCodePilot {
         }
         self.notify("Atualizando a lista de projetos...");
         self.forget_database_tests();
+        // The PATH as Windows has it now: a language installed with the app open (outside
+        // it) counts on Atualizar, without reopening the app.
         self.discovery = Some(spawn_discovery(
             self.project_source(),
             self.environment_path.clone(),
-            self.environment_path.is_none(),
+            true,
             self.workspace_state.custom_commands.clone(),
             ctx.clone(),
         ));
