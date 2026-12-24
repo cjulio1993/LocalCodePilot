@@ -225,6 +225,9 @@ enum Signal {
     None,
     /// Loose files only: two source files of one language, or an `index.html`.
     Weak,
+    /// Only a conventional entry file, such as `main.py` (T072): a project whose subfolders
+    /// are still searched, for the exercises or services kept below it.
+    Entry,
     /// A `.git` folder, a language manifest or a container file.
     Strong,
 }
@@ -244,9 +247,16 @@ impl FilesystemProjectSource {
     pub fn scan(&self) -> io::Result<Scan> {
         let mut scan = Scan::default();
         let mut visited = HashSet::new();
-        let mut queue: VecDeque<_> = self.roots.iter().cloned().map(|path| (path, 0)).collect();
+        // The flag marks folders below an entry-file project: there, loose files alone do not
+        // make a project (its `tests/` or `templates/`), but a manifest or an entry does.
+        let mut queue: VecDeque<_> = self
+            .roots
+            .iter()
+            .cloned()
+            .map(|path| (path, 0, false))
+            .collect();
 
-        while let Some((path, depth)) = queue.pop_front() {
+        while let Some((path, depth, below_entry)) = queue.pop_front() {
             let canonical = path.canonicalize().unwrap_or(path.clone());
             // A folder the person added is searched even when it is an installation folder;
             // the search only refuses to go down into one.
@@ -266,17 +276,28 @@ impl FilesystemProjectSource {
                     continue;
                 }
             };
-            let below =
-                |children: Vec<PathBuf>| children.into_iter().map(|child| (child, depth + 1));
-            match (depth, folder.signal) {
-                (_, Signal::None) => queue.extend(below(folder.children)),
+            let below = |children: Vec<PathBuf>, entry: bool| {
+                children
+                    .into_iter()
+                    .map(move |child| (child, depth + 1, entry))
+            };
+            let signal = match folder.signal {
+                Signal::Weak if below_entry => Signal::None,
+                signal => signal,
+            };
+            match (depth, signal) {
+                (_, Signal::None) => queue.extend(below(folder.children, below_entry)),
+                (_, Signal::Entry) => {
+                    scan.projects.push(path);
+                    queue.extend(below(folder.children, depth > 0 || below_entry));
+                }
                 (0, Signal::Weak) => {
                     scan.projects.push(path);
-                    queue.extend(below(folder.children));
+                    queue.extend(below(folder.children, false));
                 }
                 (0, Signal::Strong) if self.deep.contains(&comparison_key(&canonical)) => {
                     scan.projects.push(path);
-                    queue.extend(below(folder.children));
+                    queue.extend(below(folder.children, false));
                 }
                 (0, Signal::Strong) => {
                     if self.any_project_below(&folder.children) {
@@ -339,6 +360,7 @@ impl FilesystemProjectSource {
         };
         let mut strong = false;
         let mut weak = false;
+        let mut entry_file = false;
         let mut source_counts = [0_u8; RuntimeKind::ALL.len()];
         let mut children = Vec::new();
         for entry in entries.flatten() {
@@ -377,6 +399,8 @@ impl FilesystemProjectSource {
                 || languages::from_manifest(&name).is_some()
             {
                 strong = true;
+            } else if languages::from_entry_file(&name).is_some() {
+                entry_file = true;
             }
             let entry_path = entry.path();
             let Some(extension) = entry_path.extension().and_then(|value| value.to_str()) else {
@@ -395,6 +419,8 @@ impl FilesystemProjectSource {
             Signal::Strong
         } else if weak {
             Signal::Weak
+        } else if entry_file {
+            Signal::Entry
         } else {
             Signal::None
         };
@@ -709,6 +735,46 @@ mod tests {
         // The loose files still make a project: nothing disappears.
         assert!(scan.projects.contains(&root), "{scan:?}");
         assert!(scan.stopped.is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn an_entry_file_alone_makes_a_project_and_the_search_goes_on_below() {
+        // T072: a folder with only `main.py` was not a project at all.
+        let root = std::env::temp_dir().join(format!(
+            "lcp-entry-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let course = root.join("curso");
+        let lessons = [course.join("aula1"), course.join("aula2")];
+        let api = course.join("api");
+        let tests = course.join("tests");
+        let utilities = root.join("utilitarios");
+        for folder in lessons.iter().chain([&api, &tests, &utilities]) {
+            fs::create_dir_all(folder).unwrap();
+        }
+        fs::write(course.join("main.py"), "print('curso')").unwrap();
+        fs::write(lessons[0].join("main.py"), "print(1)").unwrap();
+        fs::write(lessons[1].join("main.pl"), "print 2;").unwrap();
+        fs::write(api.join("package.json"), "{}").unwrap();
+        fs::write(tests.join("test_a.py"), "").unwrap();
+        fs::write(tests.join("test_b.py"), "").unwrap();
+        fs::write(utilities.join("utils.py"), "").unwrap();
+
+        let scan = FilesystemProjectSource::new(vec![root.clone()])
+            .scan()
+            .unwrap();
+        for project in [&course, &lessons[0], &lessons[1], &api] {
+            assert!(scan.projects.contains(project), "{project:?}: {scan:?}");
+        }
+        // Loose tests of the entry project are not a project; a file that is not an entry
+        // (`utils.py`) alone is not one either.
+        assert!(!scan.projects.contains(&tests), "{scan:?}");
+        assert!(!scan.projects.contains(&utilities), "{scan:?}");
         fs::remove_dir_all(root).unwrap();
     }
 

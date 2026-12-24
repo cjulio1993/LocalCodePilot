@@ -366,6 +366,34 @@ pub fn language(kind: RuntimeKind) -> &'static Language {
 }
 
 /// The language of a project file, by name or by manifest extension.
+/// Conventional entry files: one of them alone makes a folder a project of its language, the
+/// one Iniciar runs (`python main.py`, `perl main.pl`...). Node, Go and Rust are left out:
+/// their projects have `package.json`, `go.mod` or `Cargo.toml`.
+pub const ENTRY_FILES: &[(&str, RuntimeKind)] = &[
+    ("main.py", RuntimeKind::Python),
+    ("app.py", RuntimeKind::Python),
+    ("main.rb", RuntimeKind::Ruby),
+    ("app.rb", RuntimeKind::Ruby),
+    ("Main.java", RuntimeKind::Java),
+    ("main.pl", RuntimeKind::Perl),
+    ("app.pl", RuntimeKind::Perl),
+    ("script.pl", RuntimeKind::Perl),
+    ("main.lua", RuntimeKind::Lua),
+    ("main.R", RuntimeKind::R),
+    ("app.R", RuntimeKind::R),
+    ("main.jl", RuntimeKind::Julia),
+    ("app.jl", RuntimeKind::Julia),
+    ("run.jl", RuntimeKind::Julia),
+];
+
+/// The language whose conventional entry file this is, if any.
+pub fn from_entry_file(file_name: &str) -> Option<RuntimeKind> {
+    ENTRY_FILES
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(file_name))
+        .map(|(_, runtime)| *runtime)
+}
+
 pub fn from_manifest(file_name: &str) -> Option<RuntimeKind> {
     let extension = file_name
         .rsplit_once('.')
