@@ -130,6 +130,7 @@ No Windows, caminhos com mais de 260 caracteres fazem o `pip` e o Maven wrapper 
 - Repositórios Git com Flutter e outros projetos preservam os runtimes independentes na classificação, incluindo Dart, Node.js e Go.
 - Um projeto PHP com HTML ou arquivos públicos continua sendo classificado como PHP e deve usar um servidor PHP, não o servidor de site estático.
 - `laravel/framework` identifica Laravel e usa `php artisan serve`; `laravel/lumen-framework` identifica Lumen e usa `php -S localhost:8000 -t public`, pois o Lumen não oferece `artisan serve`.
+- Um site PHP sem `artisan` e sem `index.php` na raiz, mas com `public/index.php` (Slim, Mezzio ou um front controller próprio), usa `php -S localhost:8000 -t public`.
 - Um site estático só é criado a partir da raiz que contém o documento de entrada e quando não existe um backend ou framework com maior prioridade.
 - Pastas internas como `public`, `web`, `dist` e `build` não devem virar projetos independentes quando pertencem a outra aplicação.
 - Serviços web exibem uma URL quando ela é confirmada; aplicações de terminal devem permanecer acompanhadas pelos logs.
@@ -579,6 +580,7 @@ On Windows, paths longer than 260 characters make `pip` and the Maven wrapper fa
 - Git repositories containing Flutter alongside other projects retain independent runtimes in classification, including Dart, Node.js and Go.
 - A PHP project containing HTML or public files remains a PHP project and should use a PHP server, not the static-site server.
 - `laravel/framework` identifies Laravel and uses `php artisan serve`; `laravel/lumen-framework` identifies Lumen and uses `php -S localhost:8000 -t public`, because Lumen does not provide `artisan serve`.
+- A PHP site without `artisan` and without a root `index.php`, but with `public/index.php` (Slim, Mezzio or a custom front controller), uses `php -S localhost:8000 -t public`.
 - A static site is created only from the root containing its entry document and when no higher-priority backend or framework is present.
 - Internal directories such as `public`, `web`, `dist`, and `build` should not become independent projects when they belong to another application.
 - Web services expose a URL after it is confirmed; terminal applications should remain observable through their logs.
