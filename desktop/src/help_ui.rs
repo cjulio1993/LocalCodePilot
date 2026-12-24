@@ -98,7 +98,7 @@ const SECTIONS: &[HelpSection] = &[
         blocks: &[
             Block::Item(
                 "Rodando",
-                "o processo ou os containers estão ativos. Isso ainda não confirma que o site responde.",
+                "o processo ou os containers estão ativos. Isso ainda não confirma que o site responde. Os projetos que o LocalCodePilot iniciou param quando ele fecha: com algum rodando, fechar a janela pergunta antes, em Fechar o LocalCodePilot?, quais vão parar.",
             ),
             Block::Item(
                 "Parado",

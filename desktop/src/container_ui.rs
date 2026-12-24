@@ -1346,6 +1346,22 @@ impl LocalCodePilot {
         (found, url)
     }
 
+    /// Whether a Compose service of a listed project ran at the last container check. Closing
+    /// the app leaves those running.
+    pub(super) fn compose_containers_running(&self) -> bool {
+        self.container_state
+            .runtime_containers
+            .iter()
+            .any(|container| {
+                container.compose_project.is_some()
+                    && container.state.eq_ignore_ascii_case("running")
+                    && self
+                        .projects
+                        .iter()
+                        .any(|project| container.belongs_to(&project.path))
+            })
+    }
+
     pub(super) fn database_container_running(&self, project: &Path, host: &str) -> Option<bool> {
         self.container_state
             .runtime_containers
