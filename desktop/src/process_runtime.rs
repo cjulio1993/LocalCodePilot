@@ -372,10 +372,10 @@ impl LocalCodePilot {
                 self.managed.processes[index].state = ProcessState::Failed;
                 self.managed.processes[index].process_id = None;
                 self.managed.processes[index].exit_code = None;
-                self.managed.failures.insert(
-                    id.to_owned(),
-                    ProcessFailure::SpawnFailed(error.to_string()),
-                );
+                let error = spawn_error(&error, &process.working_directory);
+                self.managed
+                    .failures
+                    .insert(id.to_owned(), ProcessFailure::SpawnFailed(error.clone()));
                 self.notify(format!(
                     "Não foi possível iniciar {}: {error}",
                     process.name

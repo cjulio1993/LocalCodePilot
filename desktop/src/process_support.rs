@@ -8,6 +8,32 @@ use super::*;
 /// it, trying again only repeats a port already in use (#234).
 pub(super) const PORT_IN_USE_FIXED: &str = "A porta está em uso. O LocalCodePilot não consegue trocar a porta deste comando. Pare o programa que ocupa a porta ou altere a porta usada pelo projeto, por exemplo na variável PORT, se ele a utilizar, ou no comando de início. Depois, tente de novo.";
 
+/// Windows cannot start a program inside a folder whose path passes its old limit unless
+/// long paths are enabled: `CreateProcess` fails with error 267 ("O nome do diretório é
+/// inválido") or 206 (name too long), and so does a terminal.
+pub(super) const PATH_TOO_LONG: &str = "O Windows não conseguiu executar o projeto porque o caminho da pasta é longo demais nesta configuração. Mova o projeto para uma pasta com caminho mais curto, como C:\\projetos, e tente de novo.";
+
+/// The longest working folder Windows accepts without long paths: MAX_PATH (260) minus the
+/// room it keeps for a file name.
+const LONGEST_WORKING_FOLDER: usize = 247;
+
+/// What the log says when a program could not start in `folder`. Errors 267 and 206 also
+/// have other causes; only with a folder past the limit do they name its length, which is
+/// what `is_path_too_long` recognizes.
+pub(super) fn spawn_error(error: &std::io::Error, folder: &Path) -> String {
+    let length = plain_path(folder).to_string_lossy().chars().count();
+    if matches!(error.raw_os_error(), Some(206 | 267)) && length > LONGEST_WORKING_FOLDER {
+        format!("{error} (caminho da pasta com {length} caracteres)")
+    } else {
+        error.to_string()
+    }
+}
+
+/// Whether an error (lowercased) is Windows refusing a folder too long to start a program in.
+pub(super) fn is_path_too_long(details: &str) -> bool {
+    details.contains("(caminho da pasta com ")
+}
+
 pub(super) fn process_error_suggestion(logs: &[String], changes_port: bool) -> Option<String> {
     if logs.is_empty() {
         return None;

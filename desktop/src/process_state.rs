@@ -313,6 +313,9 @@ impl ProcessFailure {
                 format!("O servidor parou de responder na porta {}.", port.value())
             }
             Self::Exited => "O processo fechou inesperadamente.".into(),
+            Self::SpawnFailed(error) if is_path_too_long(&error.to_ascii_lowercase()) => {
+                PATH_TOO_LONG.into()
+            }
             Self::SpawnFailed(_) => "Não foi possível iniciar o processo.".into(),
             Self::WaitFailed(_) => "Não foi possível acompanhar o processo.".into(),
             Self::BuildFailed(_) => {

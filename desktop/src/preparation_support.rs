@@ -1007,7 +1007,10 @@ pub(super) fn run_installation_plan(
                     .stderr(Stdio::piped())
                     .spawn()
                     .map_err(|error| {
-                        format!("Não foi possível executar {command_line}: {error}")
+                        format!(
+                            "Não foi possível executar {command_line}: {}",
+                            spawn_error(&error, working_directory)
+                        )
                     })?;
                 let stdout_reader = child
                     .stdout
@@ -1434,7 +1437,9 @@ pub(super) fn spawn_dependency_output_reader(
 
 pub(super) fn dependency_error_suggestion(logs: &str, error: &str) -> String {
     let details = format!("{logs}\n{error}").to_ascii_lowercase();
-    if composer_security_advisory(&details) {
+    if is_path_too_long(&details) {
+        PATH_TOO_LONG.into()
+    } else if composer_security_advisory(&details) {
         "O Composer bloqueou versões vulneráveis. 1. Recomendado: atualize laravel/framework para uma versão ainda suportada e compatível com seu PHP — Laravel 12 requer PHP 8.2 ou superior; Laravel 13 requer PHP 8.3 ou superior. 2. Revise também as outras dependências no composer.json antes de tentar novamente. 3. Se um advisory não afetar este projeto, ignore somente o código PKSA específico e documente o motivo. Evite desativar globalmente o bloqueio de segurança. Como não existe composer.lock, gere e versione o arquivo após uma instalação segura."
             .into()
     } else if [
