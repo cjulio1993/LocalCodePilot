@@ -13,7 +13,9 @@ pub(super) fn process_error_suggestion(logs: &[String], changes_port: bool) -> O
         return None;
     }
     let details = logs.join("\n").to_ascii_lowercase();
-    let suggestion = if details.contains("não ficou disponível")
+    let suggestion = if details.contains("r_tempdir") {
+        "O R não conseguiu usar uma pasta temporária sem espaços. Verifique se o LocalCodePilot pode criar arquivos nesta máquina e tente Iniciar novamente."
+    } else if details.contains("não ficou disponível")
         || details.contains("did not become available")
     {
         "Confira nos logs se o servidor aceitou a porta informada e se terminou de carregar. Depois, tente iniciar novamente."
