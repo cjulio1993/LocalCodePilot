@@ -29,6 +29,29 @@ pub(super) struct GroupWindows {
     /// Compose projects of a "Parar" still to stop, one at a time: the container
     /// confirmation shows one project at a time.
     pub stop_queue: VecDeque<PathBuf>,
+    /// The editor and "Detalhes" were open last frame, and the control that opened each:
+    /// the focus moves into a window when it opens and goes back when it closes (CA-9).
+    editor_open: Option<Option<egui::Id>>,
+    details_open: Option<Option<egui::Id>>,
+}
+
+/// The first frame a window is shown: remembers the control that had the focus. Returns
+/// whether the window just opened.
+fn window_opening(was_open: &mut Option<Option<egui::Id>>, ctx: &egui::Context) -> bool {
+    if was_open.is_some() {
+        return false;
+    }
+    *was_open = Some(ctx.memory(|memory| memory.focused()));
+    true
+}
+
+/// The window closed: the focus goes back to the control that opened it.
+fn window_closed(was_open: &mut Option<Option<egui::Id>>, ctx: &egui::Context, restore: bool) {
+    if let Some(Some(origin)) = was_open.take()
+        && restore
+    {
+        ctx.memory_mut(|memory| memory.request_focus(origin));
+    }
 }
 
 fn observed(state: ProjectState) -> Observed {
@@ -67,6 +90,44 @@ fn step_text(step: &Step) -> String {
             "Não iniciado: o início foi cancelado ou o processo terminou sem erro.".to_owned()
         }
         Step::Skipped => "Não iniciado: um projeto anterior não iniciou.".to_owned(),
+    }
+}
+
+/// The actions of an environment's card, in reading order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CardButton {
+    Progress,
+    Start,
+    Logs,
+    Stop,
+    Details,
+}
+
+/// The state and the reason of an environment's card. The state is a polite live region that
+/// says the whole line ("Ambiente loja: Iniciando. Iniciando api (2 de 3)."), so a screen
+/// reader announces each step, a failure and the end of a start (CA-9).
+fn group_state_line(ui: &mut egui::Ui, name: &str, state: Observed, reason: Option<&str>) {
+    let (label, color) = state_label(state);
+    ui.horizontal(|ui| {
+        let icon = if state == Observed::Problem {
+            WARNING_CIRCLE
+        } else {
+            CIRCLE
+        };
+        ui.label(RichText::new(icon).color(color).size(theme::TEXT_DETAIL));
+        let spoken = match reason {
+            Some(reason) => format!("Ambiente {name}: {label}. {reason}"),
+            None => format!("Ambiente {name}: {label}."),
+        };
+        let response = announced(
+            ui.label(RichText::new(label).color(color).strong()),
+            egui::Role::Label,
+            &spoken,
+        );
+        notice::mark_live(ui, response.id);
+    });
+    if let Some(reason) = reason {
+        ui.add(egui::Label::new(RichText::new(reason).size(theme::TEXT_DETAIL)).wrap());
     }
 }
 
@@ -354,29 +415,42 @@ impl LocalCodePilot {
                     });
                     ui.add_space(16.0);
                     ui.vertical(|ui| {
-                        let (label, color) = state_label(state);
-                        ui.horizontal(|ui| {
-                            let icon = if state == Observed::Problem {
-                                WARNING_CIRCLE
-                            } else {
-                                CIRCLE
-                            };
-                            ui.label(RichText::new(icon).color(color).size(theme::TEXT_DETAIL));
-                            ui.label(RichText::new(label).color(color).strong());
-                        });
-                        if let Some(reason) = &reason {
-                            ui.add(
-                                egui::Label::new(RichText::new(reason).size(theme::TEXT_DETAIL))
-                                    .wrap(),
-                            );
-                        }
+                        group_state_line(ui, &group.name, state, reason.as_deref());
                     });
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let details = format!("Detalhes do ambiente {}", group.name);
-                        if announced(ui.button("Detalhes"), egui::Role::Button, &details).clicked()
-                        {
-                            self.group_windows.details = Some(group.name.clone());
+                    // Reading order (and Tab order): the main action, Parar, then Detalhes, laid
+                    // out against the right edge.
+                    let mut buttons = Vec::new();
+                    if starting {
+                        buttons.push(CardButton::Progress);
+                    } else if failed.is_some() {
+                        buttons.push(CardButton::Logs);
+                        if can_stop {
+                            buttons.push(CardButton::Stop);
                         }
+                    } else if not_started {
+                        buttons.push(CardButton::Start);
+                        if can_stop {
+                            buttons.push(CardButton::Stop);
+                        }
+                    } else if can_stop && state == Observed::Running {
+                        buttons.push(CardButton::Stop);
+                    } else {
+                        buttons.push(CardButton::Start);
+                    }
+                    buttons.push(CardButton::Details);
+                    let start_label = format!("{PLAY}  Iniciar");
+                    let stop_label = format!("{STOP}  Parar");
+                    let width = |ui: &egui::Ui, button: CardButton| match button {
+                        CardButton::Progress => 16.0,
+                        CardButton::Start => button_width(ui, &start_label).max(96.0),
+                        CardButton::Logs => button_width(ui, "Ver logs").max(96.0),
+                        CardButton::Stop => button_width(ui, &stop_label),
+                        CardButton::Details => button_width(ui, "Detalhes"),
+                    };
+                    let total = buttons.iter().map(|button| width(ui, *button)).sum::<f32>()
+                        + ui.spacing().item_spacing.x * (buttons.len() - 1) as f32;
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        ui.add_space((ui.available_width() - total).max(0.0));
                         let primary = |ui: &mut egui::Ui, label: &str, spoken: &str| {
                             announced(
                                 ui.add(
@@ -391,81 +465,65 @@ impl LocalCodePilot {
                             )
                             .clicked()
                         };
-                        if starting {
-                            let response = ui.add(egui::Spinner::new().size(16.0));
-                            let text = reason.clone().unwrap_or_else(|| "Iniciando".into());
-                            response.widget_info(|| {
-                                egui::WidgetInfo::labeled(
-                                    egui::Role::ProgressIndicator,
-                                    true,
-                                    &text,
-                                )
-                            });
-                        } else if let Some(path) = &failed {
-                            if can_stop
-                                && announced(
-                                    ui.button(
-                                        RichText::new(format!("{STOP}  Parar"))
-                                            .color(theme::DANGER),
-                                    ),
-                                    egui::Role::Button,
-                                    &format!("Parar ambiente {}", group.name),
-                                )
-                                .clicked()
-                            {
-                                self.group_windows.stop = Some(group.name.clone());
+                        for button in buttons {
+                            match button {
+                                CardButton::Progress => {
+                                    let response = ui.add(egui::Spinner::new().size(16.0));
+                                    let text = reason.clone().unwrap_or_else(|| "Iniciando".into());
+                                    response.widget_info(|| {
+                                        egui::WidgetInfo::labeled(
+                                            egui::Role::ProgressIndicator,
+                                            true,
+                                            &text,
+                                        )
+                                    });
+                                }
+                                CardButton::Logs => {
+                                    let Some(path) = &failed else { continue };
+                                    if primary(
+                                        ui,
+                                        "Ver logs",
+                                        &format!("Ver logs de {}", self.group_project_name(path)),
+                                    ) {
+                                        self.apply_project_action(
+                                            &ctx,
+                                            ProjectCardAction::OpenProject(path.clone()),
+                                        );
+                                    }
+                                }
+                                CardButton::Start => {
+                                    if primary(
+                                        ui,
+                                        &start_label,
+                                        &format!("Iniciar ambiente {}", group.name),
+                                    ) {
+                                        self.start_group(&group.name);
+                                    }
+                                }
+                                CardButton::Stop => {
+                                    // The same look as a project's "Parar".
+                                    if announced(
+                                        ui.button(RichText::new(&stop_label).color(theme::DANGER)),
+                                        egui::Role::Button,
+                                        &format!("Parar ambiente {}", group.name),
+                                    )
+                                    .clicked()
+                                    {
+                                        self.group_windows.stop = Some(group.name.clone());
+                                    }
+                                }
+                                CardButton::Details => {
+                                    if announced(
+                                        ui.button("Detalhes"),
+                                        egui::Role::Button,
+                                        &format!("Detalhes do ambiente {}", group.name),
+                                    )
+                                    .clicked()
+                                    {
+                                        self.group_windows.details = Some(group.name.clone());
+                                    }
+                                }
                             }
-                            if primary(
-                                ui,
-                                "Ver logs",
-                                &format!("Ver logs de {}", self.group_project_name(path)),
-                            ) {
-                                self.apply_project_action(
-                                    &ctx,
-                                    ProjectCardAction::OpenProject(path.clone()),
-                                );
-                            }
-                        } else if not_started {
-                            // Nothing failed: offer to start again, and to stop what started.
-                            if primary(
-                                ui,
-                                &format!("{PLAY}  Iniciar"),
-                                &format!("Iniciar ambiente {}", group.name),
-                            ) {
-                                self.start_group(&group.name);
-                            }
-                            if can_stop
-                                && announced(
-                                    ui.button(
-                                        RichText::new(format!("{STOP}  Parar"))
-                                            .color(theme::DANGER),
-                                    ),
-                                    egui::Role::Button,
-                                    &format!("Parar ambiente {}", group.name),
-                                )
-                                .clicked()
-                            {
-                                self.group_windows.stop = Some(group.name.clone());
-                            }
-                        } else if can_stop && state == Observed::Running {
-                            // The same look as a project's "Parar".
-                            if announced(
-                                ui.button(
-                                    RichText::new(format!("{STOP}  Parar")).color(theme::DANGER),
-                                ),
-                                egui::Role::Button,
-                                &format!("Parar ambiente {}", group.name),
-                            )
-                            .clicked()
-                            {
-                                self.group_windows.stop = Some(group.name.clone());
-                            }
-                        } else if primary(
-                            ui,
-                            &format!("{PLAY}  Iniciar"),
-                            &format!("Iniciar ambiente {}", group.name),
-                        ) {
-                            self.start_group(&group.name);
                         }
                     });
                 });
@@ -572,7 +630,14 @@ impl LocalCodePilot {
         let mut action = None;
         let mut edit = false;
         let mut remove = false;
-        components::centered_dialog(egui::Window::new(format!("Ambiente {name}")))
+        let opening = window_opening(&mut self.group_windows.details_open, ctx);
+        let focus_first = |response: &egui::Response| {
+            if opening && !response.ctx.memory(|memory| memory.has_focus(response.id)) {
+                response.request_focus();
+            }
+        };
+        let mut focused_one = false;
+        let shown = components::centered_dialog(egui::Window::new(format!("Ambiente {name}")))
             .id(egui::Id::unique("project-group-details"))
             .open(&mut open)
             .collapsible(false)
@@ -596,15 +661,19 @@ impl LocalCodePilot {
                             ("Fora das pastas de busca", theme::WARNING)
                         };
                         ui.label(RichText::new(label).color(color));
-                        if seen.found
-                            && announced(
+                        if seen.found {
+                            let response = announced(
                                 ui.button("Abrir projeto"),
                                 egui::Role::Button,
                                 &format!("Abrir projeto {project}"),
-                            )
-                            .clicked()
-                        {
-                            action = Some(ProjectCardAction::OpenProject(path.clone()));
+                            );
+                            if !focused_one {
+                                focus_first(&response);
+                                focused_one = true;
+                            }
+                            if response.clicked() {
+                                action = Some(ProjectCardAction::OpenProject(path.clone()));
+                            }
                         }
                     });
                     if let Some(step) = run
@@ -641,10 +710,11 @@ impl LocalCodePilot {
                 ui.add_space(10.0);
                 let running = run.as_ref().is_some_and(|run| !run.finished());
                 ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(!running, egui::Button::new("Editar ambiente"))
-                        .clicked()
-                    {
+                    let response = ui.add_enabled(!running, egui::Button::new("Editar ambiente"));
+                    if !focused_one {
+                        focus_first(&response);
+                    }
+                    if response.clicked() {
                         edit = true;
                     }
                     if ui
@@ -657,11 +727,13 @@ impl LocalCodePilot {
             });
         if let Some(action) = action {
             self.group_windows.details = None;
+            window_closed(&mut self.group_windows.details_open, ctx, false);
             self.apply_project_action(ctx, action);
             return;
         }
         if edit {
             self.group_windows.details = None;
+            window_closed(&mut self.group_windows.details_open, ctx, false);
             self.group_windows.editor = Some(GroupEditor {
                 original: Some(group.name.clone()),
                 name: group.name.clone(),
@@ -673,6 +745,10 @@ impl LocalCodePilot {
             self.group_windows.remove = Some(group.name.clone());
         } else if !open || ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
             self.group_windows.details = None;
+            window_closed(&mut self.group_windows.details_open, ctx, true);
+        } else if self.group_windows.remove.is_none() {
+            // Tab and Shift+Tab stay inside while it is open (the removal asks over it).
+            notice::keep_focus_inside(ctx, shown.as_ref().map(|shown| &shown.response));
         }
     }
 
@@ -688,12 +764,13 @@ impl LocalCodePilot {
         let mut open = true;
         let mut save = false;
         let mut cancel = false;
+        let opening = window_opening(&mut self.group_windows.editor_open, ctx);
         let projects = self
             .projects
             .iter()
             .map(|project| (project.path.clone(), project.name.clone()))
             .collect::<Vec<_>>();
-        components::centered_dialog(egui::Window::new(title))
+        let shown = components::centered_dialog(egui::Window::new(title))
             .id(egui::Id::unique("project-group-editor"))
             .open(&mut open)
             .collapsible(false)
@@ -706,6 +783,10 @@ impl LocalCodePilot {
                         .hint_text("Por exemplo: Loja")
                         .desired_width(f32::INFINITY),
                 );
+                if opening {
+                    // Opened from the keyboard, the focus would stay behind the window.
+                    name.request_focus();
+                }
                 announced(name, egui::Role::TextInput, "Nome do ambiente");
                 ui.add_space(8.0);
                 ui.label(RichText::new("Projetos").strong());
@@ -864,13 +945,71 @@ impl LocalCodePilot {
                     }
                     self.workspace_dirty = true;
                     self.notify(format!("Ambiente {name} salvo."));
+                    window_closed(&mut self.group_windows.editor_open, ctx, true);
                     return;
                 }
             }
         }
         if cancel || !open || ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+            window_closed(&mut self.group_windows.editor_open, ctx, true);
             return;
         }
+        // Tab and Shift+Tab stay inside the editor while it is open.
+        notice::keep_focus_inside(ctx, shown.as_ref().map(|shown| &shown.response));
         self.group_windows.editor = Some(editor);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_state_of_an_environment_is_announced_when_it_changes() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut live = vec![];
+        for _ in 0..2 {
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                group_state_line(
+                    ui,
+                    "loja",
+                    Observed::Starting,
+                    Some("Iniciando api (2 de 3)."),
+                );
+            });
+            output.textures_delta.clear();
+            if let Some(update) = output.platform_output.accesskit_update {
+                let nodes = update
+                    .nodes
+                    .iter()
+                    .cloned()
+                    .collect::<std::collections::HashMap<_, _>>();
+                // egui keeps the text of a label in its text runs.
+                let text = |node: &egui::accesskit::Node| {
+                    node.label()
+                        .or(node.value())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| {
+                            node.children()
+                                .iter()
+                                .filter_map(|child| nodes.get(child))
+                                .filter_map(|child| child.value().or(child.label()))
+                                .collect::<String>()
+                        })
+                };
+                live = update
+                    .nodes
+                    .iter()
+                    .filter(|(_, node)| node.live() == Some(egui::accesskit::Live::Polite))
+                    .map(|(_, node)| text(node))
+                    .collect();
+            }
+        }
+        assert!(
+            live.iter()
+                .any(|label| label == "Ambiente loja: Iniciando. Iniciando api (2 de 3)."),
+            "{live:?}"
+        );
     }
 }
