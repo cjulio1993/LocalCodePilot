@@ -106,7 +106,7 @@ const SECTIONS: &[HelpSection] = &[
             ),
             Block::Item(
                 "Iniciando",
-                "o aplicativo está iniciando o projeto ou instalando dependências. Para projetos com containers, acompanhe o progresso em O que roda, na página do projeto.",
+                "o aplicativo está iniciando o projeto ou instalando dependências. Na primeira execução, projetos que compilam antes de rodar (Go, Rust, .NET, Java com Maven ou Gradle, entre outros) podem levar alguns minutos: depois de 30 segundos, o motivo diz \"Preparando o projeto. A primeira execução pode levar alguns minutos.\" e Ver logs mostra o andamento. Para projetos com containers, acompanhe o progresso em O que roda, na página do projeto.",
             ),
             Block::Anchor(
                 PROJECT_PROBLEM,

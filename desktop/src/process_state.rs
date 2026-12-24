@@ -186,6 +186,10 @@ pub(super) struct RunningProcess {
     pub(super) urls: Vec<LocalServerUrl>,
     pub(super) finished: bool,
     pub(super) started_at: Instant,
+    /// Last line the process wrote; while it writes, the start wait goes on (T073).
+    pub(super) last_output_at: Instant,
+    /// Whether the command compiles before running, so its first start may be long (T073).
+    pub(super) compiles: bool,
     pub(super) last_health_check: Instant,
     pub(super) port_unavailable_since: Option<Instant>,
     /// Listener confirmed to be this process or one of its children.
@@ -241,7 +245,10 @@ pub(super) enum ProcessFailure {
         port: Port,
         owner: Option<PortOwner>,
     },
-    NoResponse(Port),
+    NoResponse {
+        port: Port,
+        waited: Duration,
+    },
     ClosedBeforeReady,
     PortLost(Port),
     Exited,
@@ -272,7 +279,12 @@ impl ProcessFailure {
                 "Outro programa está usando a porta {}. Este projeto não iniciou.",
                 port.value()
             ),
-            Self::NoResponse(port) => format!(
+            Self::NoResponse { port, waited } if *waited >= Duration::from_secs(120) => format!(
+                "O servidor não respondeu na porta {} após {} minutos. Veja os logs para investigar.",
+                port.value(),
+                waited.as_secs() / 60
+            ),
+            Self::NoResponse { port, .. } => format!(
                 "O servidor não respondeu na porta {} a tempo. Veja os logs para investigar.",
                 port.value()
             ),
@@ -305,9 +317,9 @@ impl ProcessFailure {
                 "A porta {} está em uso; o sistema não informou por qual programa.",
                 port.value()
             )],
-            Self::NoResponse(_) => vec![format!(
+            Self::NoResponse { waited, .. } => vec![format!(
                 "Tempo de espera pela porta: {} segundos",
-                PROCESS_START_TIMEOUT.as_secs()
+                waited.as_secs()
             )],
             Self::PortLost(_) => vec![format!(
                 "Sem resposta na porta por {} segundos; o processo foi encerrado.",
