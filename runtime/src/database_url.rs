@@ -21,6 +21,19 @@ pub(crate) struct DatabaseUrl {
     pub password: Option<String>,
     /// Options of the query string the connection test does not apply, by name.
     pub unsupported: Vec<String>,
+    /// SQL Server `encrypt` and `trustServerCertificate`, which the test applies as the
+    /// project does (Prisma writes `trustServerCertificate=true` for a local server).
+    pub encrypt: Option<bool>,
+    pub trust_server_certificate: Option<bool>,
+}
+
+/// `true`/`false` as connection strings write them; anything else is not understood.
+fn flag(value: &str) -> Option<bool> {
+    match value.to_ascii_lowercase().as_str() {
+        "true" | "yes" | "1" => Some(true),
+        "false" | "no" | "0" => Some(false),
+        _ => None,
+    }
 }
 
 impl std::fmt::Debug for DatabaseUrl {
@@ -34,6 +47,8 @@ impl std::fmt::Debug for DatabaseUrl {
             .field("user", &self.user)
             .field("password", &self.password.as_ref().map(|_| "••••"))
             .field("unsupported", &self.unsupported)
+            .field("encrypt", &self.encrypt)
+            .field("trust_server_certificate", &self.trust_server_certificate)
             .finish()
     }
 }
@@ -175,8 +190,29 @@ pub(crate) fn parse(text: &str) -> Option<DatabaseUrl> {
 
 /// `host[:port];key=value;…`, the SQL Server form of Prisma and JDBC. Keys are not case
 /// sensitive and have the usual aliases (`initial catalog`, `uid`, `pwd`).
+/// The `;`-separated parts of a SQL Server connection string; a value in braces may hold a
+/// `;` (`password={Se;nha}`).
+fn sql_server_parts(rest: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut in_braces = false;
+    for (index, character) in rest.char_indices() {
+        match character {
+            '{' => in_braces = true,
+            '}' => in_braces = false,
+            ';' if !in_braces => {
+                parts.push(&rest[start..index]);
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&rest[start..]);
+    parts
+}
+
 fn sql_server_settings(mut url: DatabaseUrl, rest: &str) -> DatabaseUrl {
-    let mut parts = rest.split(';');
+    let mut parts = sql_server_parts(rest).into_iter();
     let address = parts.next().unwrap_or_default();
     let (host, port) = match address.rsplit_once(':') {
         Some((host, port)) => (host, port.parse::<u16>().ok().filter(|port| *port > 0)),
@@ -200,6 +236,10 @@ fn sql_server_settings(mut url: DatabaseUrl, rest: &str) -> DatabaseUrl {
                 url.user = Some(value).filter(|user| !user.is_empty());
             }
             "password" | "pwd" => url.password = Some(value),
+            "encrypt" if flag(&value).is_some() => url.encrypt = flag(&value),
+            "trustservercertificate" if flag(&value).is_some() => {
+                url.trust_server_certificate = flag(&value);
+            }
             _ if changes_the_login(key) && !url.unsupported.iter().any(|name| name == key) => {
                 url.unsupported.push(key.to_owned());
             }
@@ -270,6 +310,22 @@ mod tests {
         assert_eq!(url.port, Some(14331));
         assert_eq!(url.database.as_deref(), Some("vendas"));
         assert_eq!(url.user.as_deref(), Some("sa"));
+        // A value in braces keeps its `;`.
+        assert_eq!(url.password.as_deref(), Some("Se;nha"));
+        // The test encrypts as the project asks.
+        assert_eq!(url.encrypt, Some(true));
+        assert!(url.unsupported.is_empty());
+        // What Prisma writes for a local server: the test applies both options.
+        let url = parse(
+            "sqlserver://localhost:1433;database=vendas;user=sa;password=x;encrypt=false;trustServerCertificate=true",
+        )
+        .unwrap();
+        assert_eq!(url.encrypt, Some(false));
+        assert_eq!(url.trust_server_certificate, Some(true));
+        assert!(url.unsupported.is_empty());
+        // A value the test does not know how to apply keeps it from running.
+        let url =
+            parse("sqlserver://localhost;database=v;user=sa;password=x;encrypt=strict").unwrap();
         assert_eq!(url.unsupported, ["encrypt"]);
         let url = parse("sqlserver://localhost;Initial Catalog=loja;UID=app;PWD=x").unwrap();
         assert_eq!(url.port, Some(1433));

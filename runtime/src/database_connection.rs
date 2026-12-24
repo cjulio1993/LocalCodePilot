@@ -31,6 +31,9 @@ pub struct DatabaseCredentials {
     /// Options of a `DATABASE_URL` the connection test does not apply (`sslmode`…): the
     /// test would not log in the way the project does, so it does not run (T053).
     pub url_options: Vec<String>,
+    /// SQL Server `encrypt` and `trustServerCertificate` of a `DATABASE_URL`.
+    encrypt: Option<bool>,
+    trust_server_certificate: Option<bool>,
 }
 
 impl fmt::Debug for DatabaseCredentials {
@@ -171,6 +174,8 @@ fn credentials_from_url(text: &str, url: crate::database_url::DatabaseUrl) -> Da
     }
     credentials.password = url.password;
     credentials.url_options = url.unsupported;
+    credentials.encrypt = url.encrypt;
+    credentials.trust_server_certificate = url.trust_server_certificate;
     credentials
 }
 
@@ -356,7 +361,17 @@ pub fn test_connection(
             }
             // The certificate SQL Server generates for itself is accepted only on loopback.
             DatabaseEngine::SqlServer => {
-                mssql_login(&address.to_string(), port, user, password, database, true).await
+                let encrypt = credentials.encrypt.unwrap_or(true);
+                mssql_login(
+                    &address.to_string(),
+                    port,
+                    user,
+                    password,
+                    database,
+                    encrypt,
+                    true,
+                )
+                .await
             }
             _ => mysql_login(address, port, user, password, database).await,
         }
@@ -420,8 +435,11 @@ pub fn test_remote_connection(
     let engine = requirement.engine;
     let attempt = async {
         if engine == DatabaseEngine::SqlServer {
-            // A remote SQL Server must present a certificate this computer trusts.
-            return mssql_login(&host, port, user, password, database, false).await;
+            // A remote SQL Server must present a certificate this computer trusts, unless
+            // the project itself trusts the server's (`trustServerCertificate=true`).
+            let trust = credentials.trust_server_certificate == Some(true);
+            let encrypt = credentials.encrypt.unwrap_or(true);
+            return mssql_login(&host, port, user, password, database, encrypt, trust).await;
         }
         if engine == DatabaseEngine::PostgreSql {
             let mut config = tokio_postgres::Config::new();
@@ -476,13 +494,16 @@ pub fn test_remote_connection(
     Some(test)
 }
 /// SQL Server: logs in with SQL authentication and selects the configured database. With
-/// `trust_own_certificate` (loopback only), the server's self-generated certificate is accepted.
+/// `trust_own_certificate` (loopback, or the project's `trustServerCertificate=true`), the
+/// server's self-generated certificate is accepted. Without `encrypt` (`encrypt=false`),
+/// only the login is encrypted, as the drivers do.
 async fn mssql_login(
     host: &str,
     port: u16,
     user: &str,
     password: &str,
     database: &str,
+    encrypt: bool,
     trust_own_certificate: bool,
 ) -> ConnectionOutcome {
     use tokio_util::compat::TokioAsyncWriteCompatExt;
@@ -491,7 +512,11 @@ async fn mssql_login(
     config.port(port);
     config.authentication(tiberius::AuthMethod::sql_server(user, password));
     config.database(database);
-    config.encryption(tiberius::EncryptionLevel::Required);
+    config.encryption(if encrypt {
+        tiberius::EncryptionLevel::Required
+    } else {
+        tiberius::EncryptionLevel::Off
+    });
     if trust_own_certificate {
         config.trust_cert();
     }
