@@ -82,11 +82,11 @@ jobs:
         run: cargo run --locked -p localcodepilot-platform --example winget_language_package_check -- ${{ matrix.language }}
 
   install-compiled:
-    name: Install and start ${{ matrix.language }} (T086)
+    name: Install and start ${{ matrix.language }} (T086, T087)
     strategy:
       fail-fast: false
       matrix:
-        language: [cobol, fortran, pascal, assembly]
+        language: [cobol, fortran, pascal, assembly, racket, common-lisp, d, nim, ocaml, ada, erlang, groovy]
     runs-on: windows-2025
     timeout-minutes: 45
     steps:

@@ -1016,7 +1016,7 @@ fn a_missing_language_with_a_winget_package_is_prepared_with_the_environment() {
     assert_eq!(elixir.packages[0].0, "Erlang.ErlangOTP");
     assert_eq!(elixir.packages[1].0, "Elixir.Elixir");
     assert!(language_package_for("kotlinc").is_none() && language_package_for("scala").is_none());
-    assert_eq!(LANGUAGE_PACKAGES.len(), 13);
+    assert_eq!(LANGUAGE_PACKAGES.len(), 21);
     // The old languages of T086: GnuCOBOL, gfortran and NASM come from MSYS2 with pacman.
     for program in ["cobc", "gfortran", "nasm"] {
         let package = language_package_for(program).unwrap();

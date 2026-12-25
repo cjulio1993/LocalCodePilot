@@ -1,5 +1,6 @@
-//! Installs COBOL, Fortran, Pascal or Assembly the way "Preparar ambiente" does and starts a
-//! one-file project the way Iniciar does (T086), on a clean Windows machine in CI:
+//! Installs a language started from one entry file (COBOL, Fortran, Pascal, Assembly: T086;
+//! Racket, Common Lisp, D, Nim, OCaml, Ada, Erlang, Groovy: T087) the way "Preparar ambiente"
+//! does and starts a one-file project the way Iniciar does, on a clean Windows machine in CI:
 //! `cargo run -p localcodepilot-runtime --example compiled_language_check -- cobol`.
 //!
 //! The project is detected, its command comes from the app's own detection, the compile steps
@@ -23,7 +24,7 @@ fn main() {
     let language = env::args().nth(1).unwrap_or_default().to_lowercase();
     let package = LANGUAGE_PACKAGES
         .iter()
-        .find(|package| package.language.to_lowercase() == language)
+        .find(|package| package.language.to_lowercase().replace(' ', "-") == language)
         .unwrap_or_else(|| fail(&format!("linguagem desconhecida: {language:?}")));
     let (file, source) = sample(package.language);
 
@@ -90,7 +91,7 @@ fn main() {
     let kinds = localcodepilot_runtime::detect(&folder);
     let project = Project::new(folder.clone(), kinds.clone());
     let processes = localcodepilot_runtime::detect_processes(&project);
-    let Some(process) = processes.iter().find(|process| !process.prepare.is_empty()) else {
+    let Some(process) = processes.first() else {
         fail(&format!(
             "o app não achou como iniciar o projeto: linguagens {kinds:?}, processos {:?}",
             processes
@@ -100,7 +101,10 @@ fn main() {
         ));
     };
     println!("processo: {} · {}", process.name, process.command_line());
-    if let Some(parent) = std::path::Path::new(&process.program).parent() {
+    let built = std::path::Path::new(&process.program);
+    if built.is_absolute()
+        && let Some(parent) = built.parent()
+    {
         fs::create_dir_all(parent).unwrap_or_else(|error| fail(&error.to_string()));
     }
     for step in &process.prepare {
@@ -126,12 +130,15 @@ fn main() {
             ));
         }
     }
-    let output = Command::new(&process.program)
+    // A compiled program is a path; an interpreter is looked up in the PATH, as the app does.
+    let program = find_executable(&process.program, Some(path.as_os_str()))
+        .unwrap_or_else(|| fail(&format!("{} não encontrado", process.program)));
+    let output = Command::new(plain_path(&program))
         .args(&process.args)
         .current_dir(&folder)
         .env("PATH", &path)
         .output()
-        .unwrap_or_else(|error| fail(&format!("o programa compilado não rodou: {error}")));
+        .unwrap_or_else(|error| fail(&format!("o programa não rodou: {error}")));
     let text = String::from_utf8_lossy(&output.stdout);
     let wanted = format!("lcp-ok {language}");
     if !output.status.success() || !text.contains(&wanted) {
@@ -166,6 +173,26 @@ fn sample(language: &str) -> (&'static str, &'static str) {
             "main.asm",
             "default rel\nextern printf\nglobal main\nsection .data\nmsg db \"lcp-ok assembly\", 10, 0\nsection .text\nmain:\n    sub rsp, 40\n    lea rcx, [msg]\n    call printf\n    xor eax, eax\n    add rsp, 40\n    ret\n",
         ),
+        "Racket" => (
+            "main.rkt",
+            "#lang racket/base\n(displayln \"lcp-ok racket\")\n",
+        ),
+        "Common Lisp" => ("main.lisp", "(format t \"lcp-ok common-lisp~%\")\n"),
+        "D" => (
+            "main.d",
+            "import std.stdio;\nvoid main() { writeln(\"lcp-ok d\"); }\n",
+        ),
+        "Nim" => ("main.nim", "echo \"lcp-ok nim\"\n"),
+        "OCaml" => ("main.ml", "let () = print_endline \"lcp-ok ocaml\"\n"),
+        "Ada" => (
+            "main.adb",
+            "with Ada.Text_IO;\nprocedure Main is\nbegin\n   Ada.Text_IO.Put_Line (\"lcp-ok ada\");\nend Main;\n",
+        ),
+        "Erlang" => (
+            "main.erl",
+            "-module(main).\n-export([main/1]).\nmain(_) -> io:format(\"lcp-ok erlang~n\").\n",
+        ),
+        "Groovy" => ("main.groovy", "println \"lcp-ok groovy\"\n"),
         other => fail(&format!("sem projeto de exemplo para {other}")),
     }
 }

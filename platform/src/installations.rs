@@ -174,6 +174,84 @@ pub const LANGUAGE_PACKAGES: &[LanguagePackage] = &[
         brings: &["gcc"],
         verify: ("nasm", &["-v"]),
     },
+    // T087.
+    LanguagePackage {
+        language: "Racket",
+        programs: &["racket", "raco"],
+        packages: &[("Racket.Racket", "Racket")],
+        pacman: None,
+        brings: &[],
+        verify: ("racket", &["--version"]),
+    },
+    LanguagePackage {
+        language: "Common Lisp",
+        programs: &["sbcl"],
+        packages: &[("SBCL.SBCL", "SBCL")],
+        pacman: None,
+        brings: &[],
+        verify: ("sbcl", &["--version"]),
+    },
+    LanguagePackage {
+        language: "D",
+        programs: &["dmd"],
+        packages: &[("Dlang.DMD", "DMD")],
+        pacman: None,
+        brings: &[],
+        verify: ("dmd", &["--version"]),
+    },
+    LanguagePackage {
+        language: "Nim",
+        programs: &["nim"],
+        packages: &[(MSYS2_PACKAGE_ID, "MSYS2")],
+        pacman: Some((
+            "Nim e GCC",
+            &["mingw-w64-ucrt-x86_64-nim", "mingw-w64-ucrt-x86_64-gcc"],
+        )),
+        brings: &["gcc"],
+        verify: ("nim", &["--version"]),
+    },
+    LanguagePackage {
+        language: "OCaml",
+        programs: &["ocaml"],
+        packages: &[(MSYS2_PACKAGE_ID, "MSYS2")],
+        pacman: Some(("OCaml", &["mingw-w64-ucrt-x86_64-ocaml"])),
+        brings: &[],
+        verify: ("ocaml", &["-version"]),
+    },
+    LanguagePackage {
+        language: "Ada",
+        programs: &["gnatmake"],
+        packages: &[(MSYS2_PACKAGE_ID, "MSYS2")],
+        pacman: Some(("GNAT", &["mingw-w64-ucrt-x86_64-gcc-ada"])),
+        brings: &[],
+        verify: ("gnatmake", &["--version"]),
+    },
+    LanguagePackage {
+        language: "Erlang",
+        programs: &["escript", "erl"],
+        packages: &[("Erlang.ErlangOTP", "Erlang/OTP")],
+        pacman: None,
+        brings: &[],
+        verify: (
+            "erl",
+            &[
+                "-noshell",
+                "-eval",
+                "io:format(\"~s~n\", [erlang:system_info(otp_release)]), halt().",
+            ],
+        ),
+    },
+    LanguagePackage {
+        language: "Groovy",
+        programs: &["groovy"],
+        packages: &[
+            ("Microsoft.OpenJDK.21", "Java 21"),
+            ("Apache.Groovy.5", "Groovy"),
+        ],
+        pacman: None,
+        brings: &[],
+        verify: ("groovy", &["--version"]),
+    },
 ];
 
 const MSYS2_PACKAGE_ID: &str = "MSYS2.MSYS2";

@@ -21,14 +21,26 @@ fn start_note(kind: RuntimeKind, starts: bool) -> Option<&'static str> {
         RuntimeKind::Cpp => Some(
             "O LocalCodePilot inicia projetos CMake e Meson com um único executável: compila e executa.",
         ),
-        RuntimeKind::Perl | RuntimeKind::Lua | RuntimeKind::R | RuntimeKind::Julia => Some(
+        RuntimeKind::Perl
+        | RuntimeKind::Lua
+        | RuntimeKind::R
+        | RuntimeKind::Julia
+        | RuntimeKind::Racket
+        | RuntimeKind::CommonLisp
+        | RuntimeKind::Ocaml
+        | RuntimeKind::Erlang
+        | RuntimeKind::Groovy => Some(
             "O LocalCodePilot inicia projetos desta linguagem com um único arquivo de entrada.",
         ),
-        RuntimeKind::Cobol | RuntimeKind::Fortran | RuntimeKind::Pascal | RuntimeKind::Assembly => {
-            Some(
-                "O LocalCodePilot inicia projetos desta linguagem com um único arquivo de entrada: compila e executa.",
-            )
-        }
+        RuntimeKind::Cobol
+        | RuntimeKind::Fortran
+        | RuntimeKind::Pascal
+        | RuntimeKind::Assembly
+        | RuntimeKind::D
+        | RuntimeKind::Nim
+        | RuntimeKind::Ada => Some(
+            "O LocalCodePilot inicia projetos desta linguagem com um único arquivo de entrada: compila e executa.",
+        ),
         _ if !starts => {
             Some("O LocalCodePilot reconhece projetos desta linguagem, mas ainda não os inicia.")
         }

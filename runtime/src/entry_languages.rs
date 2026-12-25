@@ -326,6 +326,22 @@ fn assembly_entry(folder: &Path) -> Entry {
     entry_file(folder, &["asm", "nasm"], &["main.asm"])
 }
 
+fn single_file_entry(runtime: RuntimeKind, folder: &Path) -> Entry {
+    let (extensions, preferred): (&[&str], &[&str]) = match runtime {
+        RuntimeKind::Racket => (&["rkt"], &["main.rkt"]),
+        RuntimeKind::CommonLisp => (&["lisp", "lsp"], &["main.lisp"]),
+        RuntimeKind::D => (&["d"], &["main.d", "app.d"]),
+        RuntimeKind::Nim => (&["nim"], &["main.nim"]),
+        RuntimeKind::Ocaml => (&["ml"], &["main.ml"]),
+        // Ada specs (`.ads`) and other bodies sit next to the main procedure.
+        RuntimeKind::Ada => (&["adb"], &["main.adb"]),
+        RuntimeKind::Erlang => (&["erl"], &["main.erl"]),
+        RuntimeKind::Groovy => (&["groovy"], &["main.groovy"]),
+        _ => return Entry::None,
+    };
+    entry_file(folder, extensions, preferred)
+}
+
 fn step(program: &str, args: Vec<String>) -> PrepareStep {
     PrepareStep {
         program: program.into(),
@@ -369,6 +385,41 @@ pub fn compiled_entry(
             vec![step(
                 "fpc",
                 vec![format!("-FE{folder}"), format!("-FU{folder}"), entry],
+            )],
+            program,
+        ),
+        RuntimeKind::D => (
+            "Compilar e executar (D)",
+            vec![step(
+                "dmd",
+                vec![entry, format!("-of{output}"), format!("-od{folder}")],
+            )],
+            program,
+        ),
+        RuntimeKind::Nim => {
+            let cache = plain_path(&build.join("nimcache"))
+                .to_string_lossy()
+                .into_owned();
+            (
+                "Compilar e executar (Nim)",
+                vec![step(
+                    "nim",
+                    vec![
+                        "c".into(),
+                        "--hints:off".into(),
+                        format!("--out:{output}"),
+                        format!("--nimcache:{cache}"),
+                        entry,
+                    ],
+                )],
+                program,
+            )
+        }
+        RuntimeKind::Ada => (
+            "Compilar e executar (Ada)",
+            vec![step(
+                "gnatmake",
+                vec![entry, "-D".into(), folder, "-o".into(), output],
             )],
             program,
         ),
@@ -420,6 +471,14 @@ fn entries(project: &Project) -> Vec<(RuntimeKind, Entry)> {
                 RuntimeKind::Fortran => fortran_entry(folder),
                 RuntimeKind::Pascal => pascal_entry(folder),
                 RuntimeKind::Assembly => assembly_entry(folder),
+                RuntimeKind::Racket
+                | RuntimeKind::CommonLisp
+                | RuntimeKind::D
+                | RuntimeKind::Nim
+                | RuntimeKind::Ocaml
+                | RuntimeKind::Ada
+                | RuntimeKind::Erlang
+                | RuntimeKind::Groovy => single_file_entry(*runtime, folder),
                 RuntimeKind::Haskell => cabal_entry(folder),
                 RuntimeKind::Clojure => leiningen_entry(folder),
                 RuntimeKind::Cpp => cpp_entry(folder),
@@ -536,10 +595,31 @@ pub(super) fn detect_entry_process(project: &Project, processes: &mut Vec<Projec
                     );
                 }
             }
+            RuntimeKind::Racket
+            | RuntimeKind::CommonLisp
+            | RuntimeKind::Ocaml
+            | RuntimeKind::Erlang
+            | RuntimeKind::Groovy => {
+                let (name, program, args): (&str, &str, Vec<&str>) = match runtime {
+                    RuntimeKind::Racket => ("Executar programa Racket", "racket", vec![&entry]),
+                    RuntimeKind::CommonLisp => (
+                        "Executar script Common Lisp",
+                        "sbcl",
+                        vec!["--script", &entry],
+                    ),
+                    RuntimeKind::Ocaml => ("Executar script OCaml", "ocaml", vec![&entry]),
+                    RuntimeKind::Erlang => ("Executar script Erlang", "escript", vec![&entry]),
+                    _ => ("Executar script Groovy", "groovy", vec![&entry]),
+                };
+                push_process(processes, project, folder, name, program, &args);
+            }
             RuntimeKind::Cobol
             | RuntimeKind::Fortran
             | RuntimeKind::Pascal
-            | RuntimeKind::Assembly => {
+            | RuntimeKind::Assembly
+            | RuntimeKind::D
+            | RuntimeKind::Nim
+            | RuntimeKind::Ada => {
                 let Some(build) = crate::build_languages::build_folder(folder) else {
                     continue;
                 };

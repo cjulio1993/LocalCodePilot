@@ -30,10 +30,18 @@ pub enum RuntimeKind {
     Fortran,
     Pascal,
     Assembly,
+    Racket,
+    CommonLisp,
+    D,
+    Nim,
+    Ocaml,
+    Ada,
+    Erlang,
+    Groovy,
 }
 
 impl RuntimeKind {
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 35] = [
         Self::Rust,
         Self::Node,
         Self::Php,
@@ -61,6 +69,14 @@ impl RuntimeKind {
         Self::Fortran,
         Self::Pascal,
         Self::Assembly,
+        Self::Racket,
+        Self::CommonLisp,
+        Self::D,
+        Self::Nim,
+        Self::Ocaml,
+        Self::Ada,
+        Self::Erlang,
+        Self::Groovy,
     ];
 
     pub fn from_source_extension(extension: &str) -> Option<Self> {
@@ -119,6 +135,14 @@ impl fmt::Display for RuntimeKind {
             Self::Fortran => "Fortran",
             Self::Pascal => "Pascal",
             Self::Assembly => "Assembly",
+            Self::Racket => "Racket",
+            Self::CommonLisp => "Common Lisp",
+            Self::D => "D",
+            Self::Nim => "Nim",
+            Self::Ocaml => "OCaml",
+            Self::Ada => "Ada",
+            Self::Erlang => "Erlang",
+            Self::Groovy => "Groovy",
         })
     }
 }

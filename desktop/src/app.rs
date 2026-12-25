@@ -1938,6 +1938,14 @@ fn runtime_color(runtime: RuntimeKind) -> Color32 {
         RuntimeKind::Fortran => Color32::from_rgb(77, 65, 177),
         RuntimeKind::Pascal => Color32::from_rgb(176, 160, 40),
         RuntimeKind::Assembly => Color32::from_rgb(110, 76, 19),
+        RuntimeKind::Racket => Color32::from_rgb(60, 92, 170),
+        RuntimeKind::CommonLisp => Color32::from_rgb(63, 182, 139),
+        RuntimeKind::D => Color32::from_rgb(186, 89, 94),
+        RuntimeKind::Nim => Color32::from_rgb(220, 170, 0),
+        RuntimeKind::Ocaml => Color32::from_rgb(239, 122, 8),
+        RuntimeKind::Ada => Color32::from_rgb(2, 150, 90),
+        RuntimeKind::Erlang => Color32::from_rgb(184, 57, 152),
+        RuntimeKind::Groovy => Color32::from_rgb(66, 152, 184),
     }
 }
 
@@ -2270,6 +2278,14 @@ pub(super) fn language_the_app_does_not_install(program: &str) -> Option<&'stati
         "gfortran" => "Fortran",
         "fpc" => "Pascal",
         "nasm" => "Assembly",
+        "racket" | "raco" => "Racket",
+        "sbcl" => "Common Lisp",
+        "dmd" => "D",
+        "nim" => "Nim",
+        "ocaml" => "OCaml",
+        "gnatmake" => "Ada",
+        "escript" | "erl" => "Erlang",
+        "groovy" => "Groovy",
         _ => return None,
     })
 }
