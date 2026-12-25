@@ -192,7 +192,7 @@ impl LocalCodePilot {
                         && let Some(running) = self.managed.running.get_mut(&id)
                     {
                         let mut all = logs;
-                        all.extend(running.logs.drain(..));
+                        all.append(&mut running.logs);
                         running.logs = all;
                     }
                 }

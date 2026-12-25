@@ -605,6 +605,22 @@ pub(super) fn resolve_environment_plan_with_tools_directory(
             )
         })
         .collect::<Vec<_>>();
+    // A project without dependencies has no install step, but its start (`pnpm run dev`)
+    // still needs the manager: prepare it in the project folder too.
+    for manager in ["pnpm", "yarn", "bun"] {
+        if environment
+            .missing_programs
+            .iter()
+            .any(|program| program == manager)
+            && !package_managers.iter().any(|(name, _, _)| name == manager)
+        {
+            package_managers.push((
+                manager.to_owned(),
+                node_package_manager_spec(project_path),
+                project_path.to_path_buf(),
+            ));
+        }
+    }
     package_managers.sort();
     package_managers.dedup_by(|left, right| left.0 == right.0 && left.1 == right.1);
 
@@ -1450,6 +1466,11 @@ pub(super) fn dependency_error_suggestion(logs: &str, error: &str) -> String {
         "could not resolve",
         "failed to download",
         "network error",
+        "econnrefused",
+        "econnreset",
+        "getaddrinfo",
+        "error when performing the request",
+        "socket hang up",
     ]
     .iter()
     .any(|pattern| details.contains(pattern))
@@ -1473,6 +1494,20 @@ pub(super) fn dependency_error_suggestion(logs: &str, error: &str) -> String {
         .any(|pattern| details.contains(pattern))
     {
         "Libere espaço no disco usado pelo projeto e execute a instalação novamente.".into()
+    } else if [
+        "unable to get local issuer certificate",
+        "self signed certificate in certificate chain",
+        "self-signed certificate in certificate chain",
+        "unable_to_get_issuer_cert",
+        "self_signed_cert_in_chain",
+        "certificate verify failed",
+    ]
+    .iter()
+    .any(|pattern| details.contains(pattern))
+    {
+        // Common on company networks whose proxy or antivirus inspects HTTPS.
+        "A rede recusou o certificado do download, o que é comum em redes de empresa com proxy ou antivírus que inspecionam a conexão. Peça ao suporte o certificado da empresa (no Node.js, NODE_EXTRA_CA_CERTS) e tente novamente."
+            .into()
     } else if ["eresolve", "peer dependency", "conflicting peer"]
         .iter()
         .any(|pattern| details.contains(pattern))

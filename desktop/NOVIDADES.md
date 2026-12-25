@@ -10,6 +10,12 @@ O app mostra esta lista uma vez depois de atualizar, em "LocalCodePilot atualiza
 
 O CI falha se a versão do app não tiver a sua seção válida aqui.
 
+## 1.0.0-rc.3
+
+- Iniciar sobe serviços de perfis e de mais de um arquivo Compose no projeto.
+- Ao fechar com projetos rodando, o app mostra quais vão parar e pede confirmação.
+- Ambientes de projetos: inicie e pare vários projetos juntos, na ordem que você escolher.
+
 ## 1.0.0-rc.2
 
 - A lista de Projetos responde mais rápido com muitos projetos.

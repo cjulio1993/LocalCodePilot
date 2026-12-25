@@ -6,8 +6,11 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ## [Não publicado]
 
+## [1.0.0-rc.3] - 2026-12-24
+
 ### Adicionado
 
+- **Ambientes de projetos**, em Projetos: junte projetos já encontrados (por exemplo, frontend, API e worker, ou um Compose e uma API) com um nome e uma ordem de início. **Iniciar** sobe um projeto por vez, na ordem, e só passa ao próximo quando o atual está rodando; cada projeto mostra as confirmações de sempre, e se um falhar ou tiver a confirmação cancelada, os seguintes não iniciam. **Parar** só para o que aquele início do ambiente subiu, e diz quais projetos antes de confirmar. **Detalhes** do ambiente mostra o resultado de cada projeto e leva à página dele. Os ambientes ficam salvos entre aberturas do app, e a busca os encontra pelo nome.
 - **Reconstruir**, em Outras ações, para cada serviço cuja imagem o Compose constrói: refaz a imagem e atualiza o serviço, junto com os serviços que usam a mesma imagem (como os workers de uma API), depois de uma confirmação que lista quais entram. É o equivalente a `docker compose up -d --build <serviço>`.
 
 ### Alterado
@@ -44,6 +47,15 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 - O override (`compose.override.yaml`) também entra na lista de serviços, perfis e builds.
 - Um projeto sem Git com módulos em subpastas, cada um com o seu Compose que faz build, passa a ser reconhecido como projeto de containers.
 - A busca e a lista de Projetos continuam respondendo com milhares de projetos.
+- Projetos Elixir sem dependências (como os criados pelo `mix new`) passam a iniciar. Antes, o cartão continuava dizendo "Faltam dependências de Elixir (Mix)" depois do `mix deps.get`, porque esse comando não cria a pasta `deps` quando não há o que baixar, e o projeto nunca iniciava.
+- Com a confirmação "Iniciar este projeto?" aberta, um **Iniciar** em outro projeto apagava a primeira pergunta, e o primeiro projeto não iniciava. Agora as confirmações aparecem uma de cada vez.
+- `DATABASE_URL` do SQL Server no formato do Prisma e do JDBC (`sqlserver://localhost:1433;database=loja;user=sa;password=...`) passa a ser reconhecida. Antes, o app não via o banco desses projetos: não preparava o SQL Server nem testava o login.
+- Na mesma URL do SQL Server, `trustServerCertificate` e `encrypt` (que o Prisma costuma trazer para um servidor local) passam a ser aplicados pelo teste de conexão, do jeito que o projeto se conecta, e um valor entre chaves pode ter `;` (`password={Se;nha}`). Antes, essas opções impediam o teste e, num SQL Server parado neste computador, **Iniciar** ficava em "O banco de dados deste projeto não está rodando." sem oferecer **Preparar SQL Server para este projeto?**.
+- Projetos com pnpm ou Yarn num computador sem eles: **Preparar ambiente** passa a preparar o gerenciador pelo Corepack do Node.js mesmo quando o projeto não tem dependências a instalar (antes, dizia "Não há etapas de preparação para este projeto" e nada acontecia). A versão segue o lockfile do projeto, para ele não ser reescrito: pnpm 9 para `lockfileVersion: 9.0` (antes, o app pedia `pnpm@stable`, que não existe, e o preparo falhava sempre) e Yarn 1 para um `yarn.lock` clássico (antes, o Yarn 4 recusava `yarn run` nesses projetos). O campo `packageManager` do `package.json` continua tendo prioridade.
+- Quando o preparo falha, o projeto diz qual etapa falhou (por exemplo, "A etapa Preparar pnpm@9 falhou."), em vez de sempre "A instalação das dependências falhou". As dicas de **Possíveis soluções** passam a reconhecer mais falhas de rede (conexão recusada ou interrompida, endereço não encontrado) e o certificado recusado por proxy ou antivírus de empresa, com o que fazer em cada caso.
+- Projeto numa linguagem que o app inicia mas ainda não instala (Julia, Ruby, Perl, R, Lua, Elixir, Swift, Kotlin, Scala e Deno), sem a linguagem no computador: o card diz "O LocalCodePilot ainda não instala Julia. Instale Julia e use Atualizar." em vez de só "Instale: julia".
+- SQL Server em container: logo depois de reiniciar o container, o primeiro login do projeto podia falhar enquanto o servidor ainda recuperava os bancos, e o projeto ficava **Com problema**. Agora o app espera até 15 segundos por esse login antes de dizer que ele falhou.
+- Um segundo projeto usando o mesmo servidor MySQL preparado pelo app (outro banco e outro usuário, na mesma porta) ficava **Com problema** com "O banco de dados deste projeto não está rodando.", sem nenhuma ação, embora o servidor estivesse rodando. O MySQL 8.4 e 9 respondem ao usuário que ainda não existe com um método de autenticação que o teste do app não reconhecia. Agora isso conta como login recusado, e o app cria o banco e o usuário do projeto no servidor dele, como no primeiro projeto. O card desse projeto também deixou de mostrar "O banco recusou o acesso deste projeto" sem **Iniciar**: ele fica **Parado** com "Pronto para iniciar. Iniciar cria o banco deste projeto no servidor do LocalCodePilot."
 - A **Ajuda**, a lista de **Projetos** e a **página de um projeto** respondem rápido com muitos projetos e ambientes Compose; antes, a janela podia ficar sem responder.
   - Na Ajuda, a contagem de projetos com problema refazia o agrupamento dos containers uma vez para cada projeto, a cada quadro. Num teste local com 240 projetos e 150 ambientes, um quadro levava 17,8 s; agora, menos de 30 ms.
   - O agrupamento comparava as pastas normalizando os dois caminhos a cada comparação; agora cada pasta é normalizada uma vez. No mesmo teste local, o pior quadro da página do projeto caiu de 417 ms para 45 ms, e o da lista, de 132 ms para 47 ms.
@@ -536,7 +548,8 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 - Automação de release com pacote ZIP e arquivo de verificação SHA-256.
 - Etapa opcional de assinatura Authenticode por Microsoft Artifact Signing.
 
-[Não publicado]: https://github.com/cjulio1993/LocalCodePilot/compare/v1.0.0-rc.2...HEAD
+[Não publicado]: https://github.com/cjulio1993/LocalCodePilot/compare/v1.0.0-rc.3...HEAD
+[1.0.0-rc.3]: https://github.com/cjulio1993/LocalCodePilot/compare/v1.0.0-rc.2...v1.0.0-rc.3
 [1.0.0-rc.2]: https://github.com/cjulio1993/LocalCodePilot/compare/v1.0.0-rc.1...v1.0.0-rc.2
 [1.0.0-rc.1]: https://github.com/cjulio1993/LocalCodePilot/compare/v1.0.0-beta.1...v1.0.0-rc.1
 [1.0.0-beta.1]: https://github.com/cjulio1993/LocalCodePilot/compare/v1.0.0-alpha.3...v1.0.0-beta.1

@@ -31,6 +31,9 @@ pub struct DatabaseCredentials {
     /// Options of a `DATABASE_URL` the connection test does not apply (`sslmode`…): the
     /// test would not log in the way the project does, so it does not run (T053).
     pub url_options: Vec<String>,
+    /// SQL Server `encrypt` and `trustServerCertificate` of a `DATABASE_URL`.
+    encrypt: Option<bool>,
+    trust_server_certificate: Option<bool>,
 }
 
 impl fmt::Debug for DatabaseCredentials {
@@ -171,6 +174,8 @@ fn credentials_from_url(text: &str, url: crate::database_url::DatabaseUrl) -> Da
     }
     credentials.password = url.password;
     credentials.url_options = url.unsupported;
+    credentials.encrypt = url.encrypt;
+    credentials.trust_server_certificate = url.trust_server_certificate;
     credentials
 }
 
@@ -356,7 +361,17 @@ pub fn test_connection(
             }
             // The certificate SQL Server generates for itself is accepted only on loopback.
             DatabaseEngine::SqlServer => {
-                mssql_login(&address.to_string(), port, user, password, database, true).await
+                let encrypt = credentials.encrypt.unwrap_or(true);
+                mssql_login(
+                    &address.to_string(),
+                    port,
+                    user,
+                    password,
+                    database,
+                    encrypt,
+                    true,
+                )
+                .await
             }
             _ => mysql_login(address, port, user, password, database).await,
         }
@@ -420,8 +435,11 @@ pub fn test_remote_connection(
     let engine = requirement.engine;
     let attempt = async {
         if engine == DatabaseEngine::SqlServer {
-            // A remote SQL Server must present a certificate this computer trusts.
-            return mssql_login(&host, port, user, password, database, false).await;
+            // A remote SQL Server must present a certificate this computer trusts, unless
+            // the project itself trusts the server's (`trustServerCertificate=true`).
+            let trust = credentials.trust_server_certificate == Some(true);
+            let encrypt = credentials.encrypt.unwrap_or(true);
+            return mssql_login(&host, port, user, password, database, encrypt, trust).await;
         }
         if engine == DatabaseEngine::PostgreSql {
             let mut config = tokio_postgres::Config::new();
@@ -460,6 +478,7 @@ pub fn test_remote_connection(
                     classify_mysql(error.code, &error.message)
                 }
                 Err(mysql_async::Error::Io(error)) => classify_error_chain(&error),
+                Err(mysql_async::Error::Driver(error)) => classify_mysql_driver(&error.to_string()),
                 Err(error) => ConnectionOutcome::Failed(error.to_string()),
             }
         }
@@ -475,13 +494,16 @@ pub fn test_remote_connection(
     Some(test)
 }
 /// SQL Server: logs in with SQL authentication and selects the configured database. With
-/// `trust_own_certificate` (loopback only), the server's self-generated certificate is accepted.
+/// `trust_own_certificate` (loopback, or the project's `trustServerCertificate=true`), the
+/// server's self-generated certificate is accepted. Without `encrypt` (`encrypt=false`),
+/// only the login is encrypted, as the drivers do.
 async fn mssql_login(
     host: &str,
     port: u16,
     user: &str,
     password: &str,
     database: &str,
+    encrypt: bool,
     trust_own_certificate: bool,
 ) -> ConnectionOutcome {
     use tokio_util::compat::TokioAsyncWriteCompatExt;
@@ -490,7 +512,11 @@ async fn mssql_login(
     config.port(port);
     config.authentication(tiberius::AuthMethod::sql_server(user, password));
     config.database(database);
-    config.encryption(tiberius::EncryptionLevel::Required);
+    config.encryption(if encrypt {
+        tiberius::EncryptionLevel::Required
+    } else {
+        tiberius::EncryptionLevel::Off
+    });
     if trust_own_certificate {
         config.trust_cert();
     }
@@ -566,6 +592,18 @@ fn classify_mysql(code: u16, message: &str) -> ConnectionOutcome {
 
 /// Walks the error and its sources: a refused connection anywhere in the chain means nothing
 /// listens on the address.
+/// A user that does not exist on MySQL 8.4+ and 9 gets the `sha256_password` plugin from
+/// the server, which the client does not speak: the login failed, the same as error 1045.
+/// Seen as "O banco de dados deste projeto não está rodando." on a second project of a
+/// server the app prepared, where its user was never created.
+fn classify_mysql_driver(message: &str) -> ConnectionOutcome {
+    if message.contains("Unknown authentication plugin") && message.contains("sha256_password") {
+        ConnectionOutcome::AccessDenied
+    } else {
+        ConnectionOutcome::Failed(message.to_owned())
+    }
+}
+
 fn classify_error_chain(error: &(dyn std::error::Error + 'static)) -> ConnectionOutcome {
     let mut current: Option<&(dyn std::error::Error + 'static)> = Some(error);
     while let Some(error) = current {
@@ -646,7 +684,10 @@ async fn mysql_login(
             }
             Err(mysql_async::Error::Io(error)) => Err(classify_error_chain(&error)),
             Err(mysql_async::Error::Driver(error)) => {
-                Err(ConnectionOutcome::Failed(error.to_string()))
+                match classify_mysql_driver(&error.to_string()) {
+                    ConnectionOutcome::AccessDenied => Ok(ConnectionOutcome::AccessDenied),
+                    outcome => Err(outcome),
+                }
             }
             Err(error) => Err(ConnectionOutcome::Failed(error.to_string())),
         }
@@ -917,6 +958,14 @@ mod tests {
         assert_eq!(classify_mysql(1045, ""), ConnectionOutcome::AccessDenied);
         assert_eq!(classify_mysql(1044, ""), ConnectionOutcome::AccessDenied);
         assert_eq!(classify_mysql(1049, ""), ConnectionOutcome::DatabaseMissing);
+        assert_eq!(
+            classify_mysql_driver("Unknown authentication plugin `sha256_password'."),
+            ConnectionOutcome::AccessDenied
+        );
+        assert!(matches!(
+            classify_mysql_driver("Unknown authentication plugin `other'."),
+            ConnectionOutcome::Failed(_)
+        ));
         assert_eq!(classify_mssql(18456, ""), ConnectionOutcome::AccessDenied);
         assert_eq!(classify_mssql(4060, ""), ConnectionOutcome::DatabaseMissing);
         assert_eq!(

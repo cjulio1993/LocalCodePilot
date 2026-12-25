@@ -3,8 +3,9 @@
 use super::{
     DependencyInstall, DependencyInstallEvent, HttpHealthStatus, Page, ProjectEnvironment,
     classify_http_health, dependency_error_suggestion, find_executable, initials_from_username,
-    inspect_project_environment, is_localcodepilot_qa_project, laravel_major, lowercase_hex,
-    nav_name, prepare_laravel_migration_files, probe_http_health, process_error_suggestion,
+    inspect_project_environment, is_localcodepilot_qa_project, language_the_app_does_not_install,
+    laravel_major, lowercase_hex, mix_project_needs_dependencies, nav_name,
+    prepare_laravel_migration_files, probe_http_health, process_error_suggestion,
     process_exposes_application_url, process_matches_search, project_count_text,
     project_process_ids, resolve_environment_plan, resolve_environment_plan_with_tools_directory,
     run_dependency_installs, runtime_requirement_status, scan_roots_text, update_versions_line,
@@ -638,6 +639,37 @@ fn the_linux_card_names_the_package_of_the_distribution() {
 }
 
 #[test]
+fn prepares_the_manager_a_project_starts_with_even_without_dependencies() {
+    // `pnpm run dev` with nothing to install: "Preparar ambiente" used to find no step.
+    let project_path = PathBuf::from("project");
+    for manager in ["pnpm", "yarn"] {
+        let environment = ProjectEnvironment {
+            command_count: 1,
+            missing_programs: vec![manager.into()],
+            ..ProjectEnvironment::default()
+        };
+        let tools_directory = project_path.join("managed-tools");
+        let plan = resolve_environment_plan_with_tools_directory(
+            &project_path,
+            &environment,
+            Some(tools_directory.clone()),
+        )
+        .unwrap();
+        assert!(
+            plan.steps.iter().any(|step| matches!(
+                &step.kind,
+                InstallationStepKind::CreateCorepackShim { manager: name, .. } if name == manager
+            )),
+            "{manager}: {:?}",
+            plan.steps
+                .iter()
+                .map(|step| &step.label)
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
 fn prepares_pnpm_with_corepack_before_dependencies() {
     let project_path = PathBuf::from("project");
     let environment = ProjectEnvironment {
@@ -917,6 +949,15 @@ fn runs_a_dependency_install_step_in_the_project_directory() {
 }
 
 #[test]
+fn a_language_the_app_does_not_install_is_named_with_what_to_do() {
+    assert_eq!(language_the_app_does_not_install("julia"), Some("Julia"));
+    assert_eq!(language_the_app_does_not_install("Rscript"), Some("R"));
+    assert_eq!(language_the_app_does_not_install("mix"), Some("Elixir"));
+    // A tool that is not a language keeps the program's name.
+    assert_eq!(language_the_app_does_not_install("cargo"), None);
+}
+
+#[test]
 fn suggests_corrections_from_dependency_install_errors() {
     assert!(
             dependency_error_suggestion(
@@ -940,6 +981,21 @@ fn suggests_corrections_from_dependency_install_errors() {
     assert!(
         dependency_error_suggestion("EACCES: permission denied", "failed")
             .contains("permissão de escrita")
+    );
+    // Corepack without network, and a company proxy that inspects HTTPS.
+    assert!(
+        dependency_error_suggestion(
+            "Internal Error: Error when performing the request to https://registry.npmjs.org/pnpm",
+            "Preparar pnpm@9 falhou com código de saída 1"
+        )
+        .contains("conexão")
+    );
+    assert!(
+        dependency_error_suggestion(
+            "npm ERR! code UNABLE_TO_GET_ISSUER_CERT_LOCALLY\nnpm ERR! unable to get local issuer certificate",
+            "failed"
+        )
+        .contains("certificado")
     );
 }
 
@@ -1426,4 +1482,52 @@ fn a_folder_too_long_for_windows_says_to_move_the_project() {
         super::ProcessFailure::SpawnFailed("Acesso negado. (os error 5)".into()).sentence(),
         "Não foi possível iniciar o processo."
     );
+}
+
+#[test]
+fn an_elixir_project_without_dependencies_does_not_ask_to_fetch_them() {
+    let nonce = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("localcodepilot-mix-{nonce}"));
+    let write = |path: &std::path::Path, contents: &str| {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contents).unwrap();
+    };
+
+    // What `mix new` creates: the example dependencies are comments.
+    let fresh = root.join("fresh");
+    write(
+        &fresh.join("mix.exs"),
+        "defmodule App.MixProject do\n  def project, do: [app: :app, deps: deps()]\n  def application, do: [mod: {App.Application, []}]\n  defp deps do\n    [\n      # {:dep_from_hexpm, \"~> 0.3.0\"},\n    ]\n  end\nend\n",
+    );
+    assert!(!mix_project_needs_dependencies(&fresh));
+
+    let with_hex = root.join("with-hex");
+    write(
+        &with_hex.join("mix.exs"),
+        "defp deps, do: [{:jason, \"~> 1.4\"}]\n",
+    );
+    assert!(mix_project_needs_dependencies(&with_hex));
+
+    // An umbrella fetches what its apps declare, not the links between them.
+    let umbrella = root.join("umbrella");
+    write(
+        &umbrella.join("mix.exs"),
+        "def project, do: [apps_path: \"apps\"]\n",
+    );
+    write(
+        &umbrella.join("apps").join("web").join("mix.exs"),
+        "defp deps, do: [{:core, in_umbrella: true}]\n",
+    );
+    assert!(!mix_project_needs_dependencies(&umbrella));
+    write(
+        &umbrella.join("apps").join("core").join("mix.exs"),
+        "defp deps, do: [{:plug, \"~> 1.16\"}]\n",
+    );
+    assert!(mix_project_needs_dependencies(&umbrella));
+
+    assert!(!mix_project_needs_dependencies(&root.join("missing")));
+    let _ = fs::remove_dir_all(root);
 }

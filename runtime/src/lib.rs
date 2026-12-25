@@ -356,8 +356,8 @@ pub fn detect_java_requirement(
     let (version, source) = if let Some(value) = manifest_version {
         (
             VersionConstraint::declared(value),
-            version_file.map_or_else(
-                || RequirementSource::Manifest(marker),
+            version_file.map_or(
+                RequirementSource::Manifest(marker),
                 RequirementSource::VersionFile,
             ),
         )
@@ -580,10 +580,45 @@ pub fn node_package_manager_spec(directory: &Path) -> String {
         return spec.to_owned();
     }
     match detect_node_package_manager(directory) {
-        "pnpm" => "pnpm@stable".into(),
-        "yarn" => "yarn@stable".into(),
+        "pnpm" => pnpm_spec_for_lockfile(directory),
+        "yarn" => yarn_spec_for_lockfile(directory),
         "bun" => "bun@latest".into(),
         _ => "npm".into(),
+    }
+}
+
+/// The pnpm that writes the project's lockfile, so installing does not rewrite it in
+/// another format (pnpm has no `stable` tag: Corepack refused `pnpm@stable`).
+fn pnpm_spec_for_lockfile(directory: &Path) -> String {
+    let version = fs::read_to_string(directory.join("pnpm-lock.yaml"))
+        .ok()
+        .and_then(|contents| {
+            contents.lines().find_map(|line| {
+                line.trim()
+                    .strip_prefix("lockfileVersion:")
+                    .map(|value| value.trim().trim_matches(['\'', '"']).to_owned())
+            })
+        });
+    match version.as_deref() {
+        Some(version) if version.starts_with("9.") => "pnpm@9".into(),
+        Some(version) if version.starts_with("6.") => "pnpm@8".into(),
+        Some("5.4") => "pnpm@7".into(),
+        Some(version) if version.starts_with("5.") => "pnpm@6".into(),
+        _ => "pnpm@latest".into(),
+    }
+}
+
+/// Yarn 2+ (a lockfile with `__metadata:` or a `.yarnrc.yml`) or classic Yarn 1 (its
+/// `# yarn lockfile v1`, or no lockfile yet): Yarn 4 would refuse `yarn run` in a classic
+/// project before an install, and rewrite its lockfile.
+fn yarn_spec_for_lockfile(directory: &Path) -> String {
+    let modern = directory.join(".yarnrc.yml").is_file()
+        || fs::read_to_string(directory.join("yarn.lock"))
+            .is_ok_and(|contents| contents.contains("__metadata:"));
+    if modern {
+        "yarn@stable".into()
+    } else {
+        "yarn@1".into()
     }
 }
 
@@ -3257,6 +3292,56 @@ version = "0.1.0"
 
         assert_eq!(commands, ["npm run dev", "composer run-script serve"]);
         fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn prepares_the_pnpm_or_yarn_that_wrote_the_lockfile() {
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("localcodepilot-specs-{nonce}"));
+        fs::create_dir(&root).unwrap();
+        for (directory, lockfile, contents, expected) in [
+            (
+                "pnpm9",
+                "pnpm-lock.yaml",
+                "lockfileVersion: '9.0'\n",
+                "pnpm@9",
+            ),
+            (
+                "pnpm8",
+                "pnpm-lock.yaml",
+                "lockfileVersion: '6.0'\n",
+                "pnpm@8",
+            ),
+            (
+                "pnpm7",
+                "pnpm-lock.yaml",
+                "lockfileVersion: 5.4\n",
+                "pnpm@7",
+            ),
+            ("pnpm-new", "pnpm-lock.yaml", "", "pnpm@latest"),
+            ("yarn1", "yarn.lock", "# yarn lockfile v1\n", "yarn@1"),
+            ("yarn-empty", "yarn.lock", "", "yarn@1"),
+            (
+                "yarn4",
+                "yarn.lock",
+                "__metadata:\n  version: 8\n",
+                "yarn@stable",
+            ),
+        ] {
+            let path = root.join(directory);
+            fs::create_dir(&path).unwrap();
+            fs::write(
+                path.join("package.json"),
+                r#"{"scripts":{"dev":"node a.js"}}"#,
+            )
+            .unwrap();
+            fs::write(path.join(lockfile), contents).unwrap();
+            assert_eq!(node_package_manager_spec(&path), expected, "{directory}");
+        }
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

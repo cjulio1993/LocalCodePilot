@@ -1,0 +1,48 @@
+name: Validate language installs on Windows
+
+# Preparar ambiente installs Python, Java, PHP, Node.js, Go and Dart with winget on Windows
+# (platform/src/installations.rs). Each job resolves the step the app would show, runs it on a
+# clean runner and checks that the app finds the installed version in the PATH it reloads.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * 1"
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/validate-winget-languages.yml"
+      - "platform/src/installations.rs"
+      - "platform/src/languages.rs"
+      - "platform/examples/winget_language_check.rs"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: winget-languages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  install:
+    name: Install ${{ matrix.language }} with winget
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [python, java, php, node, go, dart]
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Make sure winget is available
+        shell: pwsh
+        run: |
+          if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+            Install-PackageProvider -Name NuGet -Force | Out-Null
+            Install-Module -Name Microsoft.WinGet.Client -Force -Repository PSGallery | Out-Null
+            Repair-WinGetPackageManager -AllUsers -Latest
+          }
+          winget --version
+      - name: Install and find ${{ matrix.language }}
+        run: cargo run --locked -p localcodepilot-platform --example winget_language_check -- ${{ matrix.language }}

@@ -2127,6 +2127,31 @@ mod tests {
     }
 
     #[test]
+    fn the_second_release_candidate_sees_the_third() {
+        let assets = [
+            "LocalCodePilot-1.0.0-rc.3-windows-x64.exe",
+            "LocalCodePilot-1.0.0-rc.3-windows-x64.zip",
+            "LocalCodePilotSetup-1.0.0-rc.3-windows-x64.exe",
+            "SHA256SUMS.txt",
+            "SHA256SUMS.txt.sig",
+        ];
+        let update = select_update_for_os(
+            release_with_assets("1.0.0-rc.3", &assets),
+            &Version::parse("1.0.0-rc.2").unwrap(),
+            "windows",
+        )
+        .unwrap();
+        assert_eq!(update.version, "1.0.0-rc.3");
+        assert!(
+            update
+                .installer_url
+                .as_deref()
+                .unwrap()
+                .ends_with("/LocalCodePilotSetup-1.0.0-rc.3-windows-x64.exe")
+        );
+    }
+
+    #[test]
     fn the_first_beta_sees_the_first_release_candidate() {
         // 1.0.0-rc.1 sorts after 1.0.0-beta.1, and is published as a prerelease like the beta.
         let assets = [

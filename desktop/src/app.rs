@@ -42,6 +42,10 @@ mod process_state;
 #[path = "process_support.rs"]
 mod process_support;
 use process_support::*;
+#[path = "project_groups.rs"]
+mod project_groups;
+#[path = "project_groups_ui.rs"]
+mod project_groups_ui;
 #[path = "project_ui.rs"]
 mod project_ui;
 use process_state::{
@@ -431,6 +435,13 @@ impl ProjectEnvironment {
                 "latest" | "stable" => format!("Instale {}", requirement.runtime),
                 version => format!("Instale {} {version}", requirement.runtime),
             })
+        } else if let [program] = self.missing_programs.as_slice()
+            && let Some(language) = language_the_app_does_not_install(program)
+        {
+            // The junior reads what to do without opening "Detalhes".
+            Some(format!(
+                "O LocalCodePilot ainda não instala {language}. Instale {language} e use Atualizar."
+            ))
         } else if !self.missing_programs.is_empty() {
             Some(format!("Instale: {}", self.missing_programs.join(", ")))
         } else if !self.missing_php_extensions.is_empty() {
@@ -594,7 +605,12 @@ pub struct LocalCodePilot {
     environment_plan_request: Option<(PathBuf, Receiver<Result<InstallationPlan, String>>)>,
     environment_plan_confirmation: Option<InstallationPlan>,
     /// Project commands waiting for their first-run confirmation (LCP-SEC-001).
-    command_confirmation: Option<command_trust::CommandConfirmation>,
+    /// Start confirmations waiting, shown one at a time: a second project never replaces the
+    /// first one's question.
+    command_confirmations: std::collections::VecDeque<command_trust::CommandConfirmation>,
+    /// "Ambientes de projetos" being started, by name (T069).
+    group_runs: HashMap<String, project_groups::GroupRun>,
+    group_windows: project_groups_ui::GroupWindows,
     environment_path: Option<OsString>,
     laravel_migration: Option<LaravelMigration>,
     logo_texture: egui::TextureHandle,
@@ -781,7 +797,9 @@ impl LocalCodePilot {
             dependency_terminal: None,
             environment_plan_request: None,
             environment_plan_confirmation: None,
-            command_confirmation: None,
+            command_confirmations: Default::default(),
+            group_runs: HashMap::new(),
+            group_windows: Default::default(),
             environment_path,
             laravel_migration: None,
             logo_texture,
@@ -1546,6 +1564,8 @@ impl eframe::App for LocalCodePilot {
         self.show_environment_plan_confirmation(ui);
         self.show_whats_new(ui);
         self.show_command_confirmation(ui);
+        self.advance_group_runs(&ui.ctx().clone());
+        self.show_group_windows(ui);
         self.show_dependency_terminal(ui);
         self.show_laravel_migration(ui);
         self.show_port_termination_confirmation(ui);
@@ -2201,3 +2221,21 @@ mod output_tests {
 #[cfg(test)]
 #[path = "app_tests.rs"]
 mod tests;
+
+/// The language behind a program the app starts but does not install yet: the card names it
+/// instead of the bare program ("Instale: julia").
+pub(super) fn language_the_app_does_not_install(program: &str) -> Option<&'static str> {
+    Some(match program {
+        "julia" => "Julia",
+        "ruby" | "bundle" | "rackup" => "Ruby",
+        "perl" => "Perl",
+        "Rscript" | "R" => "R",
+        "lua" => "Lua",
+        "elixir" | "mix" | "iex" => "Elixir",
+        "swift" => "Swift",
+        "kotlin" | "kotlinc" => "Kotlin",
+        "sbt" | "scala" | "scala-cli" => "Scala",
+        "deno" => "Deno",
+        _ => return None,
+    })
+}

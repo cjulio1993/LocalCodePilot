@@ -281,9 +281,10 @@ pub(super) fn inspect_project_environment_with_inventory(
             }
         }
 
-        // Mix keeps the project's dependencies in `deps`.
+        // Mix keeps the project's dependencies in `deps`. A project that declares none, like
+        // the one `mix new` creates, never gets that folder, so it needs nothing.
         if process.program == "mix"
-            && process.working_directory.join("mix.exs").is_file()
+            && mix_project_needs_dependencies(&process.working_directory)
             && !process.working_directory.join("deps").is_dir()
         {
             if !missing_dependencies
@@ -659,6 +660,28 @@ pub(super) fn node_project_needs_dependencies(directory: &Path) -> bool {
                 .get(*key)
                 .and_then(serde_json::Value::as_object)
                 .is_some_and(|items| !items.is_empty())
+        })
+}
+
+/// Whether a Mix project, or an app of its umbrella, declares a dependency `mix deps.get`
+/// fetches. Dependencies between the apps of one umbrella are not fetched.
+pub(super) fn mix_project_needs_dependencies(directory: &Path) -> bool {
+    let declares = |manifest: &Path| {
+        fs::read_to_string(manifest).is_ok_and(|contents| {
+            contents.lines().any(|line| {
+                let code = line.split('#').next().unwrap_or_default();
+                code.contains("{:") && !code.contains("in_umbrella")
+            })
+        })
+    };
+    let manifest = directory.join("mix.exs");
+    if !manifest.is_file() {
+        return false;
+    }
+    declares(&manifest)
+        || fs::read_dir(directory.join("apps")).is_ok_and(|apps| {
+            apps.flatten()
+                .any(|app| declares(&app.path().join("mix.exs")))
         })
 }
 

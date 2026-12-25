@@ -2578,6 +2578,23 @@ fn project_login(requirement: &DatabaseRequirement) -> Option<ConnectionTest> {
     )
 }
 
+/// The project's login on a SQL Server container that has just started: the server lets the
+/// administrator in before it finishes recovering the databases, so the first login of the
+/// project may fail for a few seconds. A login that keeps failing is reported as it is.
+fn sql_project_login(requirement: &DatabaseRequirement) -> Option<ConnectionTest> {
+    let started = std::time::Instant::now();
+    loop {
+        let test = project_login(requirement);
+        let connected = test
+            .as_ref()
+            .is_some_and(|test| test.outcome == ConnectionOutcome::Connected);
+        if connected || started.elapsed() >= Duration::from_secs(15) {
+            return test;
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    }
+}
+
 fn login_failure(
     requirement: &DatabaseRequirement,
     test: Option<ConnectionTest>,
@@ -3008,7 +3025,7 @@ fn sql_project_ready(
         return cancelled(with_project(actions));
     }
     let _ = sender.send(JobEvent::Step(DatabaseStep::TestingLogin));
-    let test = project_login(requirement);
+    let test = sql_project_login(requirement);
     if cancel.cancel.requested() {
         return cancelled(with_project(actions));
     }
@@ -3154,6 +3171,10 @@ fn run_sql_prepare_job(
     )
 }
 
+/// The card of a project whose user or database the app creates on its own server at Iniciar.
+pub(super) const APP_CREATES_ACCESS: &str =
+    "Pronto para iniciar. Iniciar cria o banco deste projeto no servidor do LocalCodePilot.";
+
 /// A project's database, as the last check of the project saw it.
 #[derive(Debug, Clone)]
 pub(super) struct DatabaseStatus {
@@ -3240,8 +3261,21 @@ impl DatabaseStatus {
         ))
     }
 
+    /// The app's own server does not have this project's user or database yet: Iniciar
+    /// creates them (the second project on the same server), so it is not a problem.
+    pub(super) fn app_creates_access(&self) -> bool {
+        self.managed.is_some()
+            && matches!(
+                self.connection.as_ref().map(|test| &test.outcome),
+                Some(ConnectionOutcome::AccessDenied | ConnectionOutcome::DatabaseMissing)
+            )
+    }
+
     /// The server answered but did not let the project in: "Com problema", with the reason.
     pub(super) fn rejection(&self) -> Option<String> {
+        if self.app_creates_access() {
+            return None;
+        }
         let test = self.connection.as_ref()?;
         match &test.outcome {
             // What happened and what it means for the project (T039.01, CA-1).
@@ -3278,6 +3312,7 @@ impl DatabaseStatus {
         }
         match self.connection.as_ref().map(|test| &test.outcome) {
             Some(ConnectionOutcome::Connected) => "Banco de dados conectado.".into(),
+            _ if self.app_creates_access() => APP_CREATES_ACCESS.into(),
             Some(ConnectionOutcome::AccessDenied | ConnectionOutcome::DatabaseMissing) => {
                 self.rejection().unwrap_or_default()
             }

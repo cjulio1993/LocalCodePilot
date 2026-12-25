@@ -631,14 +631,14 @@ fn decide(facts: &ProjectFacts<'_>) -> ProjectSummary {
                 PrimaryAction::Start,
             );
         }
-        Some(DependencyInstallStatus::Failed { .. }) => {
+        Some(DependencyInstallStatus::Failed { error, .. }) => {
             return summary(
                 DiagnosticRule::PreparationFailed,
                 ProjectState::Problem,
                 Some(if facts.preparing_compiler {
                     super::COMPILER_FAILED.into()
                 } else {
-                    "A instalação das dependências falhou".into()
+                    failed_step_sentence(error)
                 }),
                 PrimaryAction::ViewInstallLogs,
             );
@@ -804,10 +804,19 @@ fn decide(facts: &ProjectFacts<'_>) -> ProjectSummary {
             .iter()
             .any(|database| database.not_running() || database.rejection().is_some())
     {
+        // The second project on the app's own server: Iniciar creates its user and database.
+        let creates_access = environment
+            .databases
+            .iter()
+            .any(DatabaseStatus::app_creates_access);
         return summary(
             DiagnosticRule::Ready,
             ProjectState::Stopped,
-            Some("Pronto para iniciar.".into()),
+            Some(if creates_access {
+                database_ui::APP_CREATES_ACCESS.into()
+            } else {
+                "Pronto para iniciar.".into()
+            }),
             PrimaryAction::Start,
         );
     }
@@ -1685,6 +1694,7 @@ impl LocalCodePilot {
             self.workspace_dirty = true;
         }
         ui.add_space(10.0);
+        self.project_groups_section(ui);
 
         let visible = summaries
             .iter()
@@ -2039,6 +2049,17 @@ impl RowColumns {
             address,
             actions,
         }
+    }
+}
+
+/// The card's sentence for a preparation that failed: the step that failed ("A etapa Preparar
+/// pnpm@9 falhou."), not always "dependências", which a tool download is not.
+fn failed_step_sentence(error: &str) -> String {
+    match error.split_once(" falhou") {
+        Some((step, _)) if !step.trim().is_empty() && !step.contains(':') => {
+            format!("A etapa {} falhou.", step.trim())
+        }
+        _ => "A instalação das dependências falhou".into(),
     }
 }
 
@@ -2935,6 +2956,31 @@ mod tests {
     }
 
     #[test]
+    fn a_new_project_on_the_apps_own_server_can_start_and_get_its_access() {
+        // MySQL 9 refuses a user it does not have yet; on the app's server Iniciar creates it.
+        for outcome in [
+            ConnectionOutcome::AccessDenied,
+            ConnectionOutcome::DatabaseMissing,
+        ] {
+            let mut status = database(Some(true), Some(outcome));
+            status.managed = Some(database_ui::ManagedInfo {
+                id: "mysql-3306".into(),
+                running: true,
+                summary: String::new(),
+            });
+            assert_eq!(status.rejection(), None);
+            assert_eq!(status.card_state(None), database_ui::APP_CREATES_ACCESS);
+            let summary = summarize_project(&facts(&with_database(status)));
+            assert_eq!(summary.state, ProjectState::Stopped);
+            assert_eq!(summary.primary, PrimaryAction::Start);
+            assert_eq!(
+                summary.reason.as_deref(),
+                Some(database_ui::APP_CREATES_ACCESS)
+            );
+        }
+    }
+
+    #[test]
     fn technical_details_show_the_tested_address_but_never_a_password() {
         let lines = database(Some(true), Some(ConnectionOutcome::Connected)).technical();
         assert_eq!(lines.len(), 2);
@@ -3464,6 +3510,15 @@ mod tests {
         assert_eq!(summary.reason.as_deref(), Some(INSTALL_CANCELLED));
         assert_eq!(summary.primary, PrimaryAction::Start);
 
+        // The card names the step that failed when the error says it.
+        assert_eq!(
+            failed_step_sentence("Preparar pnpm@9 falhou com código de saída 1"),
+            "A etapa Preparar pnpm@9 falhou."
+        );
+        assert_eq!(
+            failed_step_sentence("exit 1"),
+            "A instalação das dependências falhou"
+        );
         // Once the install fails, the same project is "Com problema" with its logs.
         let failed = DependencyInstallStatus::Failed {
             error: "exit 1".into(),

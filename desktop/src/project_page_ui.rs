@@ -648,6 +648,45 @@ fn page_section(ui: &mut egui::Ui, title: &str) {
     ui.add_space(6.0);
 }
 
+/// Which part of the project's page to draw (T051, CA-2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) enum PagePart {
+    /// The whole page in the scrolling area: a short window, where a fixed header would take
+    /// half of it.
+    All,
+    /// The back link and the Resumo card, above the scrolling area.
+    Header,
+    /// Everything below the header, inside the scrolling area.
+    Body,
+}
+
+/// The least window height (in points, inside the margins) where the header stays fixed.
+pub(in crate::app) const FIXED_HEADER_MIN_HEIGHT: f32 = 560.0;
+
+/// The reason in the header: whole in the scrolling page; at most two lines when the header
+/// is fixed, ending in "…", with the whole sentence on hover and for screen readers.
+fn header_reason(ui: &mut egui::Ui, reason: &str, fixed: bool) {
+    if !fixed {
+        ui.add(egui::Label::new(RichText::new(reason).size(theme::TEXT_BODY)).wrap());
+        return;
+    }
+    let mut job = egui::text::LayoutJob::simple(
+        reason.to_owned(),
+        egui::FontId::proportional(theme::TEXT_BODY),
+        theme::TEXT,
+        ui.available_width(),
+    );
+    job.wrap.max_rows = 2;
+    job.wrap.overflow_character = Some('…');
+    let galley = ui.ctx().fonts_mut(|fonts| fonts.layout_job(job));
+    let elided = galley.elided;
+    let mut response = ui.add(egui::Label::new(galley));
+    if elided {
+        response = response.on_hover_text(reason);
+    }
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, reason));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -693,43 +732,4 @@ mod tests {
             &[server(None)]
         ));
     }
-}
-
-/// Which part of the project's page to draw (T051, CA-2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::app) enum PagePart {
-    /// The whole page in the scrolling area: a short window, where a fixed header would take
-    /// half of it.
-    All,
-    /// The back link and the Resumo card, above the scrolling area.
-    Header,
-    /// Everything below the header, inside the scrolling area.
-    Body,
-}
-
-/// The least window height (in points, inside the margins) where the header stays fixed.
-pub(in crate::app) const FIXED_HEADER_MIN_HEIGHT: f32 = 560.0;
-
-/// The reason in the header: whole in the scrolling page; at most two lines when the header
-/// is fixed, ending in "…", with the whole sentence on hover and for screen readers.
-fn header_reason(ui: &mut egui::Ui, reason: &str, fixed: bool) {
-    if !fixed {
-        ui.add(egui::Label::new(RichText::new(reason).size(theme::TEXT_BODY)).wrap());
-        return;
-    }
-    let mut job = egui::text::LayoutJob::simple(
-        reason.to_owned(),
-        egui::FontId::proportional(theme::TEXT_BODY),
-        theme::TEXT,
-        ui.available_width(),
-    );
-    job.wrap.max_rows = 2;
-    job.wrap.overflow_character = Some('…');
-    let galley = ui.ctx().fonts_mut(|fonts| fonts.layout_job(job));
-    let elided = galley.elided;
-    let mut response = ui.add(egui::Label::new(galley));
-    if elided {
-        response = response.on_hover_text(reason);
-    }
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, reason));
 }
