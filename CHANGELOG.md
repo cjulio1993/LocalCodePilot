@@ -8,7 +8,7 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ### Adicionado
 
-- No Windows, **Preparar ambiente** instala mais nove linguagens pelo `winget` quando o projeto precisa delas e elas não estão no computador: Ruby, Julia, Perl (Strawberry Perl), R, Lua, Deno, Elixir (com o Erlang), Swift e Scala (com o sbt). O card diz "Instale Julia" e oferece **Preparar ambiente**; a janela mostra cada etapa e a origem do pacote. A instalação de cada uma é conferida numa máquina Windows limpa da CI. Nos outros sistemas, o card continua dizendo que o app ainda não instala a linguagem.
+- No Windows, **Preparar ambiente** instala mais nove linguagens pelo `winget` quando o projeto precisa delas e elas não estão no computador: Ruby, Julia, Perl (Strawberry Perl), R, Lua, Deno, Elixir (com o Erlang), Swift e Scala (com o sbt). O card diz "Instale Julia" e oferece **Preparar ambiente**; a janela mostra cada etapa e a origem do pacote. Numa máquina Windows limpa da CI, cada uma é instalada pelos mesmos pacotes e etapas, encontrada com a versão instalada e usada para rodar um programa de teste. Nos outros sistemas, o card continua dizendo que o app ainda não instala a linguagem.
 
 ### Alterado
 
