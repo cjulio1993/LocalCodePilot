@@ -15,6 +15,7 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ### Alterado
 
+- Num projeto sem o que iniciar, o card diz o que o LocalCodePilot procura naquela linguagem, em vez de falar em "arquivo ou alvo de entrada": por exemplo, "Nada para iniciar. Procuramos um main.py, app.py ou manage.py.". Nas linguagens sem uma entrada simples, diz "Nada para iniciar. Se você já sabe como executá-lo, defina o comando de início.". **Definir comando de início** continua no card.
 - Um programa que roda e termina sozinho com sucesso (código 0), como um script ou um programa de linha de comando, deixa o card em **Parado** com "O programa terminou com sucesso." e **Ver logs**, para ver a saída. Antes, o card voltava a "Pronto para iniciar." e parecia que nada tinha acontecido. Ao reabrir o app, o resultado antigo não aparece.
 
 ### Corrigido
