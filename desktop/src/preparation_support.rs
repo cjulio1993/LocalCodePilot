@@ -1112,11 +1112,12 @@ pub(super) fn run_installation_plan(
                 if let Some(reader) = stderr_reader {
                     let _ = reader.join();
                 }
-                // WinGet reports an installed package with no applicable update as nonzero.
-                // Continue only to refresh the environment and validate the actual runtime.
+                // WinGet reports an installed package with no applicable update as nonzero, and an
+                // MSI says so when another version is installed (1638). Continue only to refresh
+                // the environment and validate the actual runtime.
                 if program == "winget"
                     && args.first().is_some_and(|arg| arg == "install")
-                    && matches!(status.code(), Some(-1978335189 | -1978335135))
+                    && matches!(status.code(), Some(-1978335189 | -1978335135 | -1978334963))
                 {
                     environment_path = Some(refreshed_environment_path()?);
                     let _ = sender.send(DependencyInstallEvent::Log(
