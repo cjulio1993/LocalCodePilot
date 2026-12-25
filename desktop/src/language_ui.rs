@@ -29,7 +29,8 @@ fn start_note(kind: RuntimeKind, starts: bool) -> Option<&'static str> {
         | RuntimeKind::CommonLisp
         | RuntimeKind::Ocaml
         | RuntimeKind::Erlang
-        | RuntimeKind::Groovy => Some(
+        | RuntimeKind::Groovy
+        | RuntimeKind::Prolog => Some(
             "O LocalCodePilot inicia projetos desta linguagem com um único arquivo de entrada.",
         ),
         RuntimeKind::Cobol

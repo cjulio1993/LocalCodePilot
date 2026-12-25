@@ -501,6 +501,19 @@ pub const LANGUAGES: &[Language] = &[
         install_dirs: &[InstallDir::ProgramFiles("Groovy/bin")],
         starts: true,
     },
+    // T088. `.pl` stays Perl's: the content of the entry file tells Prolog (the runtime crate's
+    // `pl_language`), and the person chooses when it does not.
+    Language {
+        kind: RuntimeKind::Prolog,
+        name: "Prolog",
+        manifests: &[],
+        manifest_extensions: &[],
+        source_extensions: &[],
+        programs: &[program("swipl", &["--version"])],
+        images: &["swipl"],
+        install_dirs: &[InstallDir::ProgramFiles("swipl/bin")],
+        starts: true,
+    },
 ];
 
 pub fn language(kind: RuntimeKind) -> &'static Language {

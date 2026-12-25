@@ -107,6 +107,8 @@ pub(super) enum PrimaryAction {
     InstallDependencies,
     /// No command was found: the person tells how the project starts.
     DefineCommand,
+    /// Perl or Prolog for the `.pl` entry file (T088).
+    ChooseLanguage,
     /// A guided fix of the project's database (another port, the user's password, a new data
     /// folder), always confirmed first.
     DatabaseFix(database_ui::DatabaseFix),
@@ -136,6 +138,7 @@ impl PrimaryAction {
             Self::PrepareEnvironment => "Preparar ambiente".into(),
             Self::InstallDependencies => "Instalar dependências".into(),
             Self::DefineCommand => "Definir comando de início".into(),
+            Self::ChooseLanguage => "Escolher linguagem".into(),
             Self::DatabaseFix(fix) => fix.label().into(),
             Self::Details => "Detalhes".into(),
             Self::ViewProject { name, .. } => format!("Ver projeto {name}"),
@@ -191,6 +194,7 @@ pub(super) enum DiagnosticRule {
     ProcessFailed,
     ManifestInvalid,
     ContainersOnly,
+    LanguageChoice,
     NoCommand,
     Ready,
     DatabaseStopped,
@@ -201,7 +205,7 @@ pub(super) enum DiagnosticRule {
 impl DiagnosticRule {
     /// Every rule, in the order of evaluation.
     #[cfg(test)]
-    pub(super) const ALL: [Self; 19] = [
+    pub(super) const ALL: [Self; 20] = [
         Self::ContainersFailed,
         Self::Running,
         Self::PreparationRunning,
@@ -216,6 +220,7 @@ impl DiagnosticRule {
         Self::ProcessFailed,
         Self::ManifestInvalid,
         Self::ContainersOnly,
+        Self::LanguageChoice,
         Self::NoCommand,
         Self::Ready,
         Self::DatabaseStopped,
@@ -240,6 +245,7 @@ impl DiagnosticRule {
             Self::ProcessFailed => "Processo parou com erro",
             Self::ManifestInvalid => "Manifesto ilegível",
             Self::ContainersOnly => "Projeto só com containers",
+            Self::LanguageChoice => "Linguagem do arquivo .pl a escolher",
             Self::NoCommand => "Sem comando de início",
             Self::Ready => "Pronto para iniciar",
             Self::DatabaseStopped => "Banco de dados parado",
@@ -304,6 +310,8 @@ pub(super) struct ProjectFacts<'a> {
     /// that runs and finishes, like a COBOL or Fortran "Olá, mundo"). A stop by the person
     /// or a reopened app has no exit code, so no old result passes for the current one.
     pub finished_ok: bool,
+    /// The `.pl` entry may be Perl or Prolog and the person has not chosen (T088).
+    pub pl_choice_needed: bool,
 }
 
 /// Why there is nothing to start: a language the app does not start yet is named, so the
@@ -424,6 +432,10 @@ fn evidence(rule: DiagnosticRule, facts: &ProjectFacts<'_>) -> Vec<String> {
         DiagnosticRule::ContainersOnly => {
             vec!["Arquivo do Compose encontrado; nenhum comando de processo foi detectado.".into()]
         }
+        DiagnosticRule::LanguageChoice => vec![
+            "O arquivo .pl de entrada não tem marcas claras de Perl nem de Prolog, ou tem das duas."
+                .into(),
+        ],
         DiagnosticRule::NoCommand => {
             let mut lines = vec![if facts.languages.is_empty() {
                 "Nenhuma linguagem com início automático foi reconhecida.".to_owned()
@@ -791,6 +803,14 @@ fn decide(facts: &ProjectFacts<'_>) -> ProjectSummary {
         );
         stopped.uses_containers = true;
         return stopped;
+    }
+    if facts.pl_choice_needed {
+        return summary(
+            DiagnosticRule::LanguageChoice,
+            ProjectState::Stopped,
+            Some(pl_language_ui::PL_CHOICE_REASON.into()),
+            PrimaryAction::ChooseLanguage,
+        );
     }
     if environment.command_count == 0 {
         return summary(
@@ -1356,6 +1376,8 @@ impl LocalCodePilot {
                 && processes
                     .iter()
                     .any(|process| process.state == ProcessState::Completed),
+            pl_choice_needed: environment.pl_language_unclear
+                && self.pl_choice(&project.path).is_none(),
         });
         // A cancelled migration confirmation is why a ready project did not start (T052, CA-3).
         if summary.rule == DiagnosticRule::Ready
@@ -1600,6 +1622,7 @@ impl LocalCodePilot {
                 self.migrations.log_window = Some(path);
             }
             ProjectCardAction::DefineCommand(path) => self.open_command_dialog(&path, None),
+            ProjectCardAction::ChooseLanguage(path) => self.open_pl_language_dialog(&path),
             ProjectCardAction::EditCommand(path, name) => {
                 self.open_command_dialog(&path, Some(&name));
             }
@@ -1826,6 +1849,7 @@ fn primary_to_card_action(project: &Project, summary: &ProjectSummary) -> Projec
         PrimaryAction::PrepareEnvironment => ProjectCardAction::PrepareEnvironment(path),
         PrimaryAction::InstallDependencies => ProjectCardAction::InstallDependencies(path),
         PrimaryAction::DefineCommand => ProjectCardAction::DefineCommand(path),
+        PrimaryAction::ChooseLanguage => ProjectCardAction::ChooseLanguage(path),
         PrimaryAction::DatabaseFix(fix) => ProjectCardAction::DatabaseFix(path, *fix),
         PrimaryAction::CancelDatabasePreparation { .. } => {
             ProjectCardAction::CancelDatabasePreparation(path)
@@ -2517,6 +2541,9 @@ struct ProjectCard<'a> {
     has_install_logs: bool,
     /// The project's database: what the app did, the failure and the actions it allows.
     database: database_ui::DatabaseCardExtras,
+    /// Perl or Prolog, when the project runs a `.pl` entry: Detalhes shows it and lets the
+    /// person change it (T088).
+    pl_language: Option<RuntimeKind>,
 }
 
 impl ProjectCard<'_> {
@@ -2681,6 +2708,14 @@ impl ProjectCard<'_> {
             if let Some(candidates) = &environment.ambiguous_entry {
                 detail(ui, &format!("Entradas possíveis: {candidates}"));
             }
+            if let Some(language) = self.pl_language {
+                ui.horizontal(|ui| {
+                    detail(ui, &format!("Linguagem do arquivo .pl: {language}"));
+                    if ui.small_button("Trocar linguagem").clicked() {
+                        action = Some(ProjectCardAction::ChooseLanguage(path()));
+                    }
+                });
+            }
             if let Some(problem) = environment.problem_details() {
                 detail(ui, &problem);
             }
@@ -2816,6 +2851,7 @@ mod tests {
             database_note: None,
             migration_failed: false,
             finished_ok: false,
+            pl_choice_needed: false,
         }
     }
 
@@ -3398,6 +3434,30 @@ mod tests {
         busy.building = true;
         busy.starting = true;
         assert_eq!(summarize_project(&busy).rule, DiagnosticRule::Building);
+    }
+
+    #[test]
+    fn an_unclear_pl_file_asks_for_the_language_with_one_action() {
+        let environment = ready();
+        let mut unclear = facts(&environment);
+        unclear.pl_choice_needed = true;
+        let summary = summarize_project(&unclear);
+        assert_eq!(summary.rule, DiagnosticRule::LanguageChoice);
+        assert_eq!(summary.state, ProjectState::Stopped);
+        assert_eq!(
+            summary.reason.as_deref(),
+            Some("Este arquivo .pl pode ser Perl ou Prolog. Escolha a linguagem para iniciar.")
+        );
+        assert_eq!(summary.primary, PrimaryAction::ChooseLanguage);
+        assert_eq!(
+            PrimaryAction::ChooseLanguage.label().as_deref(),
+            Some("Escolher linguagem")
+        );
+        // Once chosen, the project is ready as any other.
+        assert_eq!(
+            summarize_project(&facts(&environment)).primary,
+            PrimaryAction::Start
+        );
     }
 
     #[test]
