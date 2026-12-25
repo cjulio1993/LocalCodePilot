@@ -73,9 +73,8 @@ impl LocalCodePilot {
         );
         self.project_environments
             .insert(project_path.to_path_buf(), environment);
-        self.notify(format!(
-            "Linguagem do arquivo .pl: {runtime}. Use Iniciar para rodar o projeto."
-        ));
+        // The card shows the next step: Iniciar, an installation or a start command.
+        self.notify(format!("Linguagem do arquivo .pl: {runtime}."));
     }
 
     pub(super) fn pl_language_dialog(&mut self, ctx: &egui::Context) {
