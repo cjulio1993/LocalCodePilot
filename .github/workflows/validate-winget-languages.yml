@@ -86,7 +86,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [cobol, fortran, pascal, assembly, common-lisp, d, nim, ocaml, ada, erlang, groovy]
+        language: [cobol, fortran, pascal, assembly, common-lisp, d, nim, ocaml, ada, erlang, groovy, prolog]
     runs-on: windows-2025
     timeout-minutes: 45
     steps:

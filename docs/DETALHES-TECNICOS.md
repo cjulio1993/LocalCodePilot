@@ -105,6 +105,7 @@ Reconhecer um projeto não significa que todo o fluxo de preparação, execuçã
 | Haskell (Stack) | Sim | Sim | Sim: **Preparar ambiente** instala o Stack pelo winget; **Instalar dependências** baixa o GHC e compila | Sim (`stack run`) | Sim, quando o programa é um servidor web |
 | Zig | Sim | Sim | Sim: **Preparar ambiente** instala o Zig pelo winget | Sim (`zig build run`) | Sim, quando o programa é um servidor web |
 | Perl, Lua, R, Julia | Sim | Sim | Sim: **Preparar ambiente** instala a linguagem pelo winget (Perl: Strawberry Perl; sem ele, o app usa o Perl do Git for Windows) | Sim, pelo arquivo de entrada (`main.pl`, `main.lua`, `main.R`/`app.R`, `main.jl`… ou o único arquivo da linguagem na pasta); `app.R` com Shiny abre como site (porta 3838) | Sim, quando o programa é um servidor web |
+| Prolog (SWI-Prolog) | Sim, pelo conteúdo do `main.pl` (`:-` indica Prolog; `use strict`, `my $`, `sub` indicam Perl; na dúvida, o cartão pede a escolha, que fica salva no projeto e pode ser trocada em Detalhes técnicos) | Sim | Sim: **Preparar ambiente** instala o SWI-Prolog pelo winget | Sim, `swipl main.pl` com `:- initialization(...)` ou `swipl -g main -t halt main.pl` com um predicado `main` | Não |
 | Racket, Common Lisp (SBCL), OCaml, Erlang, Groovy | Sim | Sim | Sim: **Preparar ambiente** instala o SBCL, o Erlang/OTP e o Groovy (com o Java 21) pelo winget, e o OCaml pelo MSYS2; o Racket ainda não (o pacote do winget não confere com o instalador) | Sim, pelo arquivo de entrada (`racket main.rkt`, `sbcl --script main.lisp`, `ocaml main.ml`, `escript main.erl`, `groovy main.groovy`) | Sim, quando o programa é um servidor web |
 | D (DMD), Nim, Ada (GNAT) | Sim | Sim | Sim: **Preparar ambiente** instala o DMD pelo winget, e o Nim (com o GCC) e o GNAT pelo MSYS2 | Sim, pelo arquivo de entrada (`main.d` ou `app.d`, `main.nim`, `main.adb`): compila numa pasta fora do projeto e executa | Sim, quando o programa é um servidor web |
 | COBOL, Fortran, Pascal, Assembly (NASM) | Sim | Sim | Sim: **Preparar ambiente** instala o GnuCOBOL, o gfortran e o NASM com o GCC pelo MSYS2 (`MSYS2.MSYS2` do winget e `pacman`), e o Free Pascal pelo winget | Sim, pelo arquivo de entrada (`main.cob`, `main.f90`, `main.pas`, `main.asm`… ou o único arquivo da linguagem na pasta): compila numa pasta fora do projeto e executa | Sim, quando o programa é um servidor web |
@@ -168,11 +169,12 @@ O estado, o motivo e a ação de cada cartão vêm da primeira regra verdadeira,
 | 12 | Processo parou com erro | um processo terminou com erro; a causa só é dita quando foi verificada |
 | 13 | Manifesto ilegível | um manifesto existe, mas não pode ser lido |
 | 14 | Projeto só com containers | há Compose e nenhum comando de processo |
-| 15 | Sem comando de início | nenhuma entrada única foi encontrada |
-| 16 | Pronto para iniciar | comandos encontrados e requisitos atendidos |
-| 17 | Banco de dados parado | o servidor de banco do projeto não está rodando |
-| 18 | Falta preparar o ambiente | falta linguagem, compilador, programa ou dependência |
-| 19 | Requisito incompatível ou pendente | versão incompatível, extensão PHP ausente ou banco que recusa o projeto |
+| 15 | Linguagem do arquivo .pl a escolher | o arquivo `.pl` de entrada pode ser Perl ou Prolog e a pessoa ainda não escolheu |
+| 16 | Sem comando de início | nenhuma entrada única foi encontrada |
+| 17 | Pronto para iniciar | comandos encontrados e requisitos atendidos |
+| 18 | Banco de dados parado | o servidor de banco do projeto não está rodando |
+| 19 | Falta preparar o ambiente | falta linguagem, compilador, programa ou dependência |
+| 20 | Requisito incompatível ou pendente | versão incompatível, extensão PHP ausente ou banco que recusa o projeto |
 
 ### Exportar diagnóstico
 
@@ -563,6 +565,7 @@ Recognizing a project does not mean that its preparation, execution, and browser
 | Haskell (Stack) | Yes | Yes | Yes: **Prepare environment** installs Stack with winget; **Install dependencies** downloads GHC and builds | Yes (`stack run`) | Yes, when the program is a web server |
 | Zig | Yes | Yes | Yes: **Prepare environment** installs Zig with winget | Yes (`zig build run`) | Yes, when the program is a web server |
 | Perl, Lua, R, Julia | Yes | Yes | Yes: **Prepare environment** installs the language with winget (Perl: Strawberry Perl; without it, the app uses Git for Windows' Perl) | Yes, through the entry file (`main.pl`, `main.lua`, `main.R`/`app.R`, `main.jl`… or the only file of that language in the folder); a Shiny `app.R` opens as a site (port 3838) | Yes, when the program is a web server |
+| Prolog (SWI-Prolog) | Yes, from the content of `main.pl` (`:-` means Prolog; `use strict`, `my $`, `sub` mean Perl; when unclear, the card asks for the choice, which is saved in the project and can be changed in Detalhes técnicos) | Yes | Yes: **Prepare environment** installs SWI-Prolog with winget | Yes, `swipl main.pl` with `:- initialization(...)` or `swipl -g main -t halt main.pl` with a `main` predicate | No |
 | Racket, Common Lisp (SBCL), OCaml, Erlang, Groovy | Yes | Yes | Yes: **Prepare environment** installs SBCL, Erlang/OTP, and Groovy (with Java 21) with winget, and OCaml through MSYS2; not Racket yet (its winget package does not match the installer) | Yes, through the entry file (`racket main.rkt`, `sbcl --script main.lisp`, `ocaml main.ml`, `escript main.erl`, `groovy main.groovy`) | Yes, when the program is a web server |
 | D (DMD), Nim, Ada (GNAT) | Yes | Yes | Yes: **Prepare environment** installs DMD with winget, and Nim (with GCC) and GNAT through MSYS2 | Yes, through the entry file (`main.d` or `app.d`, `main.nim`, `main.adb`): builds in a folder outside the project and runs | Yes, when the program is a web server |
 | COBOL, Fortran, Pascal, Assembly (NASM) | Yes | Yes | Yes: **Prepare environment** installs GnuCOBOL, gfortran, and NASM with GCC through MSYS2 (winget's `MSYS2.MSYS2` and `pacman`), and Free Pascal with winget | Yes, through the entry file (`main.cob`, `main.f90`, `main.pas`, `main.asm`… or the only file of that language in the folder): builds in a folder outside the project and runs | Yes, when the program is a web server |

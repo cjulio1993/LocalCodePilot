@@ -57,6 +57,45 @@ pub struct WorkspaceState {
     /// Absent in states saved before the 1.0.
     #[serde(rename = "ambientes_de_projetos")]
     pub project_groups: Vec<ProjectGroup>,
+    /// Perl or Prolog for a project's `.pl` entry file, chosen by the person (T088).
+    #[serde(rename = "linguagens_pl")]
+    pub pl_languages: Vec<PlLanguageChoice>,
+}
+
+/// The language the person chose for a project's `.pl` entry file (T088).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct PlLanguageChoice {
+    #[serde(rename = "projeto")]
+    pub project: PathBuf,
+    /// `perl` or `prolog`.
+    #[serde(rename = "linguagem")]
+    pub language: String,
+}
+
+impl PlLanguageChoice {
+    pub fn new(
+        project: &std::path::Path,
+        runtime: localcodepilot_core::runtimes::RuntimeKind,
+    ) -> Self {
+        Self {
+            project: project.to_path_buf(),
+            language: if runtime == localcodepilot_core::runtimes::RuntimeKind::Prolog {
+                "prolog"
+            } else {
+                "perl"
+            }
+            .into(),
+        }
+    }
+
+    pub fn runtime(&self) -> localcodepilot_core::runtimes::RuntimeKind {
+        if self.language == "prolog" {
+            localcodepilot_core::runtimes::RuntimeKind::Prolog
+        } else {
+            localcodepilot_core::runtimes::RuntimeKind::Perl
+        }
+    }
 }
 
 /// An environment of projects (T069): its name and the projects in the order they start.
@@ -146,6 +185,7 @@ impl Default for WorkspaceState {
             config_recovery: None,
             last_seen_version: None,
             project_groups: Vec::new(),
+            pl_languages: Vec::new(),
         }
     }
 }

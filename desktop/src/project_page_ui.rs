@@ -218,6 +218,16 @@ impl LocalCodePilot {
                 .contains(&project.path),
             has_install_logs,
             database: self.database_card_extras(&project.path),
+            pl_language: project
+                .runtimes
+                .iter()
+                .copied()
+                .find(|runtime| matches!(runtime, RuntimeKind::Perl | RuntimeKind::Prolog))
+                .filter(|_| {
+                    self.project_environments
+                        .get(&project.path)
+                        .is_some_and(|environment| environment.pl_entry)
+                }),
         };
         let open = notice::disclosure(
             ui,

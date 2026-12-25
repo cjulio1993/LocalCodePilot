@@ -46,6 +46,8 @@ pub(super) fn inspect_project_environment_with_inventory(
         .iter()
         .filter(|process| process.project_path == project.path)
         .collect();
+    // Read once here, not on every frame (T088).
+    let pl_language = localcodepilot_runtime::entry_languages::pl_language(&project.path);
     let mut missing_programs = Vec::new();
     let mut missing_dependencies = Vec::new();
     let mut install_steps = Vec::new();
@@ -537,6 +539,9 @@ pub(super) fn inspect_project_environment_with_inventory(
         databases,
         manifest_errors: manifest_errors(&project.path),
         ambiguous_entry: localcodepilot_runtime::entry_languages::ambiguous_entries(project),
+        pl_language_unclear: project.runtimes.contains(&RuntimeKind::Perl)
+            && pl_language == Some(localcodepilot_runtime::entry_languages::PlLanguage::Unclear),
+        pl_entry: pl_language.is_some(),
         detected_commands: project_processes
             .iter()
             .map(|process| {

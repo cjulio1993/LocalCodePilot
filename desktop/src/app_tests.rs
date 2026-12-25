@@ -1016,7 +1016,18 @@ fn a_missing_language_with_a_winget_package_is_prepared_with_the_environment() {
     assert_eq!(elixir.packages[0].0, "Erlang.ErlangOTP");
     assert_eq!(elixir.packages[1].0, "Elixir.Elixir");
     assert!(language_package_for("kotlinc").is_none() && language_package_for("scala").is_none());
-    assert_eq!(LANGUAGE_PACKAGES.len(), 20);
+    assert_eq!(LANGUAGE_PACKAGES.len(), 21);
+    assert_eq!(
+        language_package_for("swipl").unwrap().packages[0].0,
+        "SWI-Prolog.SWI-Prolog"
+    );
+    // The language the person chose for a .pl file wins and is saved by name (T088).
+    let mut project = Project::new(PathBuf::from("projeto-pl"), vec![RuntimeKind::Perl]);
+    let choice = crate::config::PlLanguageChoice::new(&project.path, RuntimeKind::Prolog);
+    super::pl_language_ui::apply_pl_choice(&mut project, std::slice::from_ref(&choice));
+    assert_eq!(project.runtimes, [RuntimeKind::Prolog]);
+    let saved = serde_json::to_string(&choice).unwrap();
+    assert!(saved.contains("\"linguagem\":\"prolog\""), "{saved}");
     // T087: winget and MSYS2; Groovy brings its Java first.
     for program in [
         "sbcl", "dmd", "nim", "ocaml", "gnatmake", "escript", "erl", "groovy",

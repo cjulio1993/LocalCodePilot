@@ -38,10 +38,11 @@ pub enum RuntimeKind {
     Ada,
     Erlang,
     Groovy,
+    Prolog,
 }
 
 impl RuntimeKind {
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 36] = [
         Self::Rust,
         Self::Node,
         Self::Php,
@@ -77,6 +78,7 @@ impl RuntimeKind {
         Self::Ada,
         Self::Erlang,
         Self::Groovy,
+        Self::Prolog,
     ];
 
     pub fn from_source_extension(extension: &str) -> Option<Self> {
@@ -143,6 +145,7 @@ impl fmt::Display for RuntimeKind {
             Self::Ada => "Ada",
             Self::Erlang => "Erlang",
             Self::Groovy => "Groovy",
+            Self::Prolog => "Prolog",
         })
     }
 }

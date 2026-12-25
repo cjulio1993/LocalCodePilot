@@ -235,6 +235,14 @@ pub const LANGUAGE_PACKAGES: &[LanguagePackage] = &[
         ),
     },
     LanguagePackage {
+        language: "Prolog",
+        programs: &["swipl"],
+        packages: &[("SWI-Prolog.SWI-Prolog", "SWI-Prolog")],
+        pacman: None,
+        brings: &[],
+        verify: ("swipl", &["--version"]),
+    },
+    LanguagePackage {
         language: "Groovy",
         programs: &["groovy"],
         packages: &[

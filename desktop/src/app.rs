@@ -30,6 +30,8 @@ mod language_ui;
 mod migration_ui;
 #[path = "notice.rs"]
 mod notice;
+#[path = "pl_language_ui.rs"]
+mod pl_language_ui;
 #[path = "preparation_support.rs"]
 mod preparation_support;
 use preparation_support::*;
@@ -300,6 +302,11 @@ struct ProjectEnvironment {
     /// Several plausible entries (two `.pl` files, two Cabal executables): the card asks for
     /// the command and says why, and "Detalhes técnicos" lists them (T028.01).
     ambiguous_entry: Option<String>,
+    /// The `.pl` entry has no clear mark of Perl or of Prolog (T088): the card asks unless
+    /// the person already chose.
+    pl_language_unclear: bool,
+    /// The project runs a `.pl` entry file, Perl or Prolog (T088).
+    pl_entry: bool,
     /// Each command the app found: (name, effective command, working folder), for
     /// "Detalhes técnicos".
     detected_commands: Vec<(String, String, String)>,
@@ -530,6 +537,8 @@ enum ProjectCardAction {
     /// The output of the last run of the project's migrations (T027).
     ViewMigrationLogs(PathBuf),
     DefineCommand(PathBuf),
+    /// Perl or Prolog for the project's `.pl` file (T088).
+    ChooseLanguage(PathBuf),
     EditCommand(PathBuf, String),
     RemoveCommand(PathBuf, String),
     PrepareLaravelMigration(PathBuf),
@@ -660,6 +669,8 @@ pub struct LocalCodePilot {
     help: help_ui::HelpState,
     languages: language_ui::LanguageState,
     command_draft: Option<command_ui::CommandDraft>,
+    /// The project whose `.pl` language is being chosen (T088).
+    pl_language_dialog: Option<PathBuf>,
     /// "Limpar histórico de logs?" is open.
     confirm_clear_history: bool,
     /// "Fechar o LocalCodePilot?" is open: closing would stop running projects (#234).
@@ -735,6 +746,7 @@ impl LocalCodePilot {
             environment_path.clone(),
             true,
             workspace_state.custom_commands.clone(),
+            workspace_state.pl_languages.clone(),
             cc.egui_ctx.clone(),
         );
         let logo_texture = load_logo_texture(&cc.egui_ctx);
@@ -851,6 +863,7 @@ impl LocalCodePilot {
             help: help_ui::HelpState::default(),
             languages: language_ui::LanguageState::default(),
             command_draft: None,
+            pl_language_dialog: None,
             confirm_clear_history: false,
             close_asked: false,
             close_confirmed: false,
@@ -1054,6 +1067,7 @@ impl LocalCodePilot {
             self.environment_path.clone(),
             self.environment_path.is_none(),
             self.workspace_state.custom_commands.clone(),
+            self.workspace_state.pl_languages.clone(),
             ctx.clone(),
         ));
     }
@@ -1071,6 +1085,7 @@ impl LocalCodePilot {
             self.environment_path.clone(),
             true,
             self.workspace_state.custom_commands.clone(),
+            self.workspace_state.pl_languages.clone(),
             ctx.clone(),
         ));
     }
@@ -1092,6 +1107,7 @@ impl LocalCodePilot {
             self.environment_path.clone(),
             self.environment_path.is_none(),
             self.workspace_state.custom_commands.clone(),
+            self.workspace_state.pl_languages.clone(),
             ctx.clone(),
         ));
     }
@@ -1108,6 +1124,7 @@ impl LocalCodePilot {
             self.environment_path.clone(),
             self.environment_path.is_none(),
             self.workspace_state.custom_commands.clone(),
+            self.workspace_state.pl_languages.clone(),
             ctx.clone(),
         ));
     }
@@ -1124,6 +1141,7 @@ impl LocalCodePilot {
             self.environment_path.clone(),
             self.environment_path.is_none(),
             self.workspace_state.custom_commands.clone(),
+            self.workspace_state.pl_languages.clone(),
             ctx.clone(),
         ));
     }
@@ -1426,6 +1444,7 @@ impl LocalCodePilot {
         self.stop_all_confirmation(&ctx);
         self.show_connection_form(&ctx);
         self.command_dialog(&ctx);
+        self.pl_language_dialog(&ctx);
         self.migration_log_window(&ctx);
     }
 }
@@ -1646,6 +1665,7 @@ fn spawn_discovery(
     environment_path: Option<OsString>,
     refresh_path: bool,
     custom_commands: Vec<CustomCommand>,
+    pl_languages: Vec<crate::config::PlLanguageChoice>,
     repaint: egui::Context,
 ) -> Receiver<DiscoveryEvent> {
     let (sender, receiver) = mpsc::channel();
@@ -1675,7 +1695,10 @@ fn spawn_discovery(
         };
         let service = DiscoveryService::new(FoundFolders(scan.projects), ManifestRuntimeDetector);
         let Ok(catalog) = service.discover();
-        let projects = catalog.into_projects();
+        let mut projects = catalog.into_projects();
+        for project in &mut projects {
+            pl_language_ui::apply_pl_choice(project, &pl_languages);
+        }
         if sender
             .send(DiscoveryEvent::Projects(
                 projects.clone(),
@@ -1946,6 +1969,7 @@ fn runtime_color(runtime: RuntimeKind) -> Color32 {
         RuntimeKind::Ada => Color32::from_rgb(2, 150, 90),
         RuntimeKind::Erlang => Color32::from_rgb(184, 57, 152),
         RuntimeKind::Groovy => Color32::from_rgb(66, 152, 184),
+        RuntimeKind::Prolog => Color32::from_rgb(116, 40, 60),
     }
 }
 
@@ -2286,6 +2310,7 @@ pub(super) fn language_the_app_does_not_install(program: &str) -> Option<&'stati
         "gnatmake" => "Ada",
         "escript" | "erl" => "Erlang",
         "groovy" => "Groovy",
+        "swipl" => "Prolog",
         _ => return None,
     })
 }

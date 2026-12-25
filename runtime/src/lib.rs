@@ -685,6 +685,14 @@ fn normalize_node_constraint(value: &str) -> String {
 pub fn detect(path: &Path) -> Vec<RuntimeKind> {
     let mut found = Vec::new();
     detect_in_directory(path, &mut found);
+    // A `.pl` entry that is clearly Prolog makes the project a Prolog one (T088).
+    if let Some(perl) = found
+        .iter()
+        .position(|runtime| *runtime == RuntimeKind::Perl)
+        && entry_languages::pl_language(path) == Some(entry_languages::PlLanguage::Prolog)
+    {
+        found[perl] = RuntimeKind::Prolog;
+    }
 
     if path.join(".git").exists() {
         let mut queue = VecDeque::from([(path.to_path_buf(), 0_usize)]);
@@ -2874,6 +2882,20 @@ version = "0.1.0"
         fs::create_dir_all(&other).unwrap();
         fs::write(other.join("ferramenta.pl"), "").unwrap();
         assert!(detect(&other).is_empty());
+        // A .pl entry that is clearly Prolog is a Prolog project; Perl and unclear stay Perl
+        // (T088): the card asks in the unclear case.
+        let prolog = root.join("prolog");
+        fs::create_dir_all(&prolog).unwrap();
+        fs::write(
+            prolog.join("main.pl"),
+            ":- initialization(main).\nmain :- write(ok).\n",
+        )
+        .unwrap();
+        assert_eq!(detect(&prolog), [RuntimeKind::Prolog]);
+        let perl = root.join("perl");
+        fs::create_dir_all(&perl).unwrap();
+        fs::write(perl.join("main.pl"), "use strict;\nprint \"ok\";\n").unwrap();
+        assert_eq!(detect(&perl), [RuntimeKind::Perl]);
         // make writes .d dependency files next to C sources: not a D project (T087).
         let make = root.join("make");
         fs::create_dir_all(&make).unwrap();

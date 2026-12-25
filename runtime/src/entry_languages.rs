@@ -293,6 +293,89 @@ fn perl_entry(folder: &Path) -> Entry {
     entry_file(folder, &["pl"], &["main.pl", "app.pl", "script.pl"])
 }
 
+/// What a `.pl` entry file holds: Perl and Prolog share the extension (T088).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlLanguage {
+    Perl,
+    Prolog,
+    /// No mark of either, or marks of both: the person chooses.
+    Unclear,
+}
+
+/// The language of the folder's `.pl` entry file, when it has one.
+pub fn pl_language(folder: &Path) -> Option<PlLanguage> {
+    let Entry::One(entry) = perl_entry(folder) else {
+        return None;
+    };
+    let bytes = fs::read(folder.join(entry)).ok()?;
+    Some(classify_pl(&String::from_utf8_lossy(&bytes)))
+}
+
+/// Prolog: a directive or a rule (`:-`, which Perl does not write). Perl: `use strict`,
+/// `my $x`, `sub name`, a Perl shebang, or statements ending in `;` without any `:-`.
+pub fn classify_pl(text: &str) -> PlLanguage {
+    let lines = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('%'));
+    let mut prolog = false;
+    let mut perl = false;
+    let mut semicolons = false;
+    for line in lines {
+        if line.starts_with("#!") {
+            perl |= line.contains("perl");
+            continue;
+        }
+        if line.starts_with('#') {
+            continue;
+        }
+        prolog |= line.contains(":-");
+        perl |= [
+            "use strict",
+            "use warnings",
+            "use v5",
+            "my $",
+            "my @",
+            "my %",
+            "our $",
+            "sub ",
+        ]
+        .iter()
+        .any(|mark| line.starts_with(mark));
+        semicolons |= line.ends_with(';');
+    }
+    let perl = perl || (semicolons && !prolog);
+    match (perl, prolog) {
+        (true, false) => PlLanguage::Perl,
+        (false, true) => PlLanguage::Prolog,
+        _ => PlLanguage::Unclear,
+    }
+}
+
+/// How SWI-Prolog runs the entry: a file with `:- initialization(...)` runs it; one that only
+/// defines `main` runs `main` and halts; otherwise there is nothing to start.
+fn prolog_args(folder: &Path, entry: &str) -> Option<Vec<String>> {
+    let text = fs::read(folder.join(entry))
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        .unwrap_or_default();
+    let compact = text.replace([' ', '\t'], "");
+    if compact.contains(":-initialization(") {
+        return Some(vec![entry.to_owned()]);
+    }
+    let defines_main = text.lines().map(str::trim_start).any(|line| {
+        line.starts_with("main:-") || line.starts_with("main :-") || line.starts_with("main.")
+    });
+    defines_main.then(|| {
+        vec![
+            "-g".into(),
+            "main".into(),
+            "-t".into(),
+            "halt".into(),
+            entry.to_owned(),
+        ]
+    })
+}
+
 fn lua_entry(folder: &Path) -> Entry {
     entry_file(folder, &["lua"], &["main.lua"])
 }
@@ -463,7 +546,7 @@ fn entries(project: &Project) -> Vec<(RuntimeKind, Entry)> {
         .iter()
         .filter_map(|runtime| {
             let entry = match runtime {
-                RuntimeKind::Perl => perl_entry(folder),
+                RuntimeKind::Perl | RuntimeKind::Prolog => perl_entry(folder),
                 RuntimeKind::Lua => lua_entry(folder),
                 RuntimeKind::R => r_entry(folder),
                 RuntimeKind::Julia => julia_entry(folder),
@@ -533,6 +616,19 @@ pub(super) fn detect_entry_process(project: &Project, processes: &mut Vec<Projec
                     "perl",
                     &[&entry],
                 );
+            }
+            RuntimeKind::Prolog => {
+                if let Some(args) = prolog_args(folder, &entry) {
+                    let args = args.iter().map(String::as_str).collect::<Vec<_>>();
+                    push_process(
+                        processes,
+                        project,
+                        folder,
+                        "Executar programa Prolog",
+                        "swipl",
+                        &args,
+                    );
+                }
             }
             RuntimeKind::Lua => {
                 push_process(
@@ -816,6 +912,62 @@ mod tests {
             .file("util.adb", "")
             .file("util.ads", "");
         assert!(!has_ambiguous_entry(&ada.project(&[RuntimeKind::Ada])));
+    }
+
+    #[test]
+    fn a_pl_file_is_perl_or_prolog_by_its_content() {
+        use super::{PlLanguage, classify_pl};
+        assert_eq!(
+            classify_pl(":- initialization(main).\nmain :- write(ok), nl.\n"),
+            PlLanguage::Prolog
+        );
+        assert_eq!(
+            classify_pl("pai(joao, maria).\navo(X, Z) :- pai(X, Y), pai(Y, Z).\n"),
+            PlLanguage::Prolog
+        );
+        // A disjunction ends a line with ";" in Prolog too.
+        assert_eq!(classify_pl("a :-\n    b ;\n    c.\n"), PlLanguage::Prolog);
+        assert_eq!(
+            classify_pl("use strict;\nmy $x = 1;\nprint \"$x\\n\";\n"),
+            PlLanguage::Perl
+        );
+        assert_eq!(
+            classify_pl("#!/usr/bin/perl\nprint \"oi\\n\"\n"),
+            PlLanguage::Perl
+        );
+        assert_eq!(classify_pl("print \"oi\\n\";\n"), PlLanguage::Perl);
+        // Nothing to tell, or marks of both: the person chooses.
+        assert_eq!(classify_pl(""), PlLanguage::Unclear);
+        assert_eq!(classify_pl("hello.\n"), PlLanguage::Unclear);
+        assert_eq!(
+            classify_pl("use strict;\nmain :- true.\n"),
+            PlLanguage::Unclear
+        );
+        // Comments of either language say nothing.
+        assert_eq!(classify_pl("% my $x\n# :- nada\n"), PlLanguage::Unclear);
+    }
+
+    #[test]
+    fn swi_prolog_runs_the_initialization_or_main() {
+        let start = Folder::new("t088-init");
+        start.file(
+            "main.pl",
+            ":- initialization(main, main).\nmain :- write(ok).\n",
+        );
+        assert_eq!(
+            commands(&start.project(&[RuntimeKind::Prolog])),
+            ["swipl main.pl"]
+        );
+        let main = Folder::new("t088-main");
+        main.file("main.pl", "main :- write(ok), nl.\n");
+        assert_eq!(
+            commands(&main.project(&[RuntimeKind::Prolog])),
+            ["swipl -g main -t halt main.pl"]
+        );
+        // Facts and rules alone: nothing to start.
+        let facts = Folder::new("t088-facts");
+        facts.file("main.pl", "pai(joao, maria).\n");
+        assert!(commands(&facts.project(&[RuntimeKind::Prolog])).is_empty());
     }
 
     fn commands(project: &Project) -> Vec<String> {

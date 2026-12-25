@@ -1,5 +1,5 @@
 //! Installs a language started from one entry file (COBOL, Fortran, Pascal, Assembly: T086;
-//! Racket, Common Lisp, D, Nim, OCaml, Ada, Erlang, Groovy: T087) the way "Preparar ambiente"
+//! Racket, Common Lisp, D, Nim, OCaml, Ada, Erlang, Groovy: T087; Prolog: T088) the way "Preparar ambiente"
 //! does and starts a one-file project the way Iniciar does, on a clean Windows machine in CI:
 //! `cargo run -p localcodepilot-runtime --example compiled_language_check -- cobol`.
 //!
@@ -190,6 +190,10 @@ fn sample(language: &str) -> (&'static str, &'static str) {
             "-module(main).\n-export([main/1]).\nmain(_) -> io:format(\"lcp-ok erlang~n\").\n",
         ),
         "Groovy" => ("main.groovy", "println \"lcp-ok groovy\"\n"),
+        "Prolog" => (
+            "main.pl",
+            ":- initialization(main, main).\nmain :- write('lcp-ok prolog'), nl.\n",
+        ),
         other => fail(&format!("sem projeto de exemplo para {other}")),
     }
 }
