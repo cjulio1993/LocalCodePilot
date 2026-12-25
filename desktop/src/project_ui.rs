@@ -326,21 +326,20 @@ fn no_command_reason(languages: &[RuntimeKind], ambiguous: Option<&str>) -> Stri
         }
         .into();
     }
-    match languages {
-        [] => "Nenhum comando para iniciar foi encontrado".into(),
-        [RuntimeKind::Cpp] => {
-            "Reconhecemos C/C++, mas não encontramos um programa único para iniciar. Defina o comando de início."
-                .into()
+    if languages.is_empty() {
+        return "Nenhum comando para iniciar foi encontrado".into();
+    }
+    // What Iniciar looks for in the first language that has a simple entry (T089); the
+    // languages recognized stay in Detalhes técnicos.
+    match languages
+        .iter()
+        .find_map(|language| localcodepilot_runtime::entry_languages::entry_hint(*language))
+    {
+        Some(hint) => {
+            format!("Nada para iniciar. Procuramos {hint}.")
         }
-        languages => {
-            let names = languages
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(", ");
-            format!(
-                "Reconhecemos {names}, mas não encontramos um arquivo ou alvo de entrada. Defina o comando de início."
-            )
+        None => {
+            "Nada para iniciar. Se você já sabe como executá-lo, defina o comando de início.".into()
         }
     }
 }
@@ -3814,19 +3813,32 @@ mod tests {
         let summary = summarize_project(&ruby);
         assert_eq!(
             summary.reason.as_deref(),
-            Some(
-                "Reconhecemos Ruby, Lua, mas não encontramos um arquivo ou alvo de entrada. Defina o comando de início."
-            )
+            Some("Nada para iniciar. Procuramos um config.ru, app.rb ou main.rb.")
         );
         assert_eq!(summary.primary, PrimaryAction::DefineCommand);
+        // The first language with a simple entry gives the hint (T089).
+        let mut java_lua = facts(&empty);
+        java_lua.languages = &[RuntimeKind::Java, RuntimeKind::Lua];
+        assert_eq!(
+            summarize_project(&java_lua).reason.as_deref(),
+            Some("Nada para iniciar. Procuramos um main.lua.")
+        );
+        // Without a simple entry, the card says what to do if the person knows the command.
+        let mut java = facts(&empty);
+        java.languages = &[RuntimeKind::Java];
+        assert_eq!(
+            summarize_project(&java).reason.as_deref(),
+            Some("Nada para iniciar. Se você já sabe como executá-lo, defina o comando de início.")
+        );
         // C/C++: the card speaks of programs (T033).
         let mut cpp = facts(&empty);
         cpp.languages = &[RuntimeKind::Cpp];
-        assert_eq!(
-            summarize_project(&cpp).reason.as_deref(),
-            Some(
-                "Reconhecemos C/C++, mas não encontramos um programa único para iniciar. Defina o comando de início."
-            )
+        assert!(
+            summarize_project(&cpp)
+                .reason
+                .as_deref()
+                .is_some_and(|reason| reason
+                    .starts_with("Nada para iniciar. Procuramos um único programa no CMake"))
         );
         let cpp_ambiguous = ProjectEnvironment {
             ambiguous_entry: Some("C/C++: servidor, cliente".into()),

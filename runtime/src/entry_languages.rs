@@ -572,6 +572,44 @@ fn entries(project: &Project) -> Vec<(RuntimeKind, Entry)> {
         .collect()
 }
 
+/// What Iniciar looks for in a project of this language, for the card of a project with
+/// nothing to start (T089): "Nada para iniciar. Procuramos {hint}." Each hint names an entry the
+/// detection accepts (a test builds each one); a language without a simple entry has none.
+pub fn entry_hint(runtime: RuntimeKind) -> Option<&'static str> {
+    Some(match runtime {
+        RuntimeKind::Python => "um main.py, app.py ou manage.py",
+        RuntimeKind::Node => "um script dev ou start no package.json",
+        RuntimeKind::Deno => "uma tarefa no deno.json ou um main.ts",
+        RuntimeKind::Ruby => "um config.ru, app.rb ou main.rb",
+        RuntimeKind::Php => "um index.php na pasta ou na pasta public",
+        RuntimeKind::Perl => "um main.pl",
+        RuntimeKind::Prolog => "um main.pl com :- initialization(main) ou um predicado main",
+        RuntimeKind::Lua => "um main.lua",
+        RuntimeKind::R => "um main.R ou app.R",
+        RuntimeKind::Julia => "um main.jl",
+        RuntimeKind::Cobol => "um main.cob",
+        RuntimeKind::Fortran => "um main.f90",
+        RuntimeKind::Pascal => "um main.pas",
+        RuntimeKind::Assembly => "um main.asm",
+        RuntimeKind::Racket => "um main.rkt",
+        RuntimeKind::CommonLisp => "um main.lisp",
+        RuntimeKind::D => "um main.d",
+        RuntimeKind::Nim => "um main.nim",
+        RuntimeKind::Ocaml => "um main.ml",
+        RuntimeKind::Ada => "um main.adb",
+        RuntimeKind::Erlang => "um main.erl",
+        RuntimeKind::Groovy => "um main.groovy",
+        // make exists on macOS and Linux; on Windows the app does not run Makefiles.
+        RuntimeKind::Cpp if cfg!(windows) => {
+            "um único programa no CMake, no Meson ou num projeto do Visual Studio"
+        }
+        RuntimeKind::Cpp => {
+            "um único programa no CMake, no Meson ou num projeto do Visual Studio, ou uma regra run no Makefile"
+        }
+        _ => return None,
+    })
+}
+
 /// Several plausible entries for a language of the project: the card says so instead of
 /// picking one.
 pub fn has_ambiguous_entry(project: &Project) -> bool {
@@ -968,6 +1006,98 @@ mod tests {
         let facts = Folder::new("t088-facts");
         facts.file("main.pl", "pai(joao, maria).\n");
         assert!(commands(&facts.project(&[RuntimeKind::Prolog])).is_empty());
+    }
+
+    #[test]
+    fn every_entry_hint_names_an_entry_the_detection_accepts() {
+        // The project each hint describes, built from the hint's own words (T089).
+        let cases: &[(RuntimeKind, &[(&str, &str)])] = &[
+            (RuntimeKind::Python, &[("main.py", "print('ok')\n")]),
+            (RuntimeKind::Python, &[("app.py", "print('ok')\n")]),
+            (RuntimeKind::Python, &[("manage.py", "print('ok')\n")]),
+            (
+                RuntimeKind::Node,
+                &[("package.json", r#"{"scripts":{"dev":"node a.js"}}"#)],
+            ),
+            (
+                RuntimeKind::Node,
+                &[("package.json", r#"{"scripts":{"start":"node a.js"}}"#)],
+            ),
+            (
+                RuntimeKind::Deno,
+                &[("deno.json", r#"{"tasks":{"dev":"deno run a.ts"}}"#)],
+            ),
+            (
+                RuntimeKind::Deno,
+                &[("deno.json", "{}"), ("main.ts", "console.log(1)\n")],
+            ),
+            (
+                RuntimeKind::Ruby,
+                &[("config.ru", "run ->(_) { [200, {}, ['ok']] }\n")],
+            ),
+            (RuntimeKind::Ruby, &[("app.rb", "puts 1\n")]),
+            (RuntimeKind::Ruby, &[("main.rb", "puts 1\n")]),
+            (RuntimeKind::Php, &[("index.php", "<?php echo 1;")]),
+            (
+                RuntimeKind::Php,
+                &[
+                    ("composer.json", "{}"),
+                    ("public/index.php", "<?php echo 1;"),
+                ],
+            ),
+            (RuntimeKind::Perl, &[("main.pl", "use strict;\nprint 1;\n")]),
+            (
+                RuntimeKind::Prolog,
+                &[("main.pl", ":- initialization(main).\nmain :- true.\n")],
+            ),
+            (RuntimeKind::Prolog, &[("main.pl", "main :- true.\n")]),
+            (RuntimeKind::Lua, &[("main.lua", "print(1)\n")]),
+            (RuntimeKind::R, &[("main.R", "cat(1)\n")]),
+            (RuntimeKind::R, &[("app.R", "cat(1)\n")]),
+            (RuntimeKind::Julia, &[("main.jl", "println(1)\n")]),
+            (
+                RuntimeKind::Cobol,
+                &[("main.cob", "       PROGRAM-ID. A.\n")],
+            ),
+            (
+                RuntimeKind::Fortran,
+                &[("main.f90", "program a\nend program a\n")],
+            ),
+            (RuntimeKind::Pascal, &[("main.pas", "begin end.\n")]),
+            (RuntimeKind::Assembly, &[("main.asm", "global main\n")]),
+            (RuntimeKind::Racket, &[("main.rkt", "#lang racket/base\n")]),
+            (RuntimeKind::CommonLisp, &[("main.lisp", "(print 1)\n")]),
+            (RuntimeKind::D, &[("main.d", "void main() {}\n")]),
+            (RuntimeKind::Nim, &[("main.nim", "echo 1\n")]),
+            (RuntimeKind::Ocaml, &[("main.ml", "let () = ()\n")]),
+            (
+                RuntimeKind::Ada,
+                &[("main.adb", "procedure Main is begin null; end Main;\n")],
+            ),
+            (RuntimeKind::Erlang, &[("main.erl", "-module(main).\n")]),
+            (RuntimeKind::Groovy, &[("main.groovy", "println 1\n")]),
+        ];
+        for (index, (runtime, files)) in cases.iter().enumerate() {
+            let hint = entry_hint(*runtime).unwrap_or_else(|| panic!("{runtime}: sem dica"));
+            let folder = Folder::new(&format!("t089-{index}"));
+            for (name, contents) in *files {
+                let path = folder.0.join(name);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(&path, contents).unwrap();
+                let file = Path::new(name).file_name().unwrap().to_string_lossy();
+                assert!(
+                    hint.contains(&*file) || name.ends_with(".json"),
+                    "{runtime}: {hint} / {name}"
+                );
+            }
+            let kinds = crate::detect(&folder.0);
+            assert!(kinds.contains(runtime), "{runtime}: detect deu {kinds:?}");
+            let project = Project::new(folder.0.clone(), kinds);
+            assert!(
+                !crate::detect_processes(&project).is_empty(),
+                "{runtime}: nada para iniciar com {files:?}"
+            );
+        }
     }
 
     fn commands(project: &Project) -> Vec<String> {
