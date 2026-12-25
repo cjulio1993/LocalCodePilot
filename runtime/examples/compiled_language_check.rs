@@ -11,8 +11,8 @@ use localcodepilot_core::{
     environments::InstallationStepKind, paths::plain_path, projects::Project,
 };
 use localcodepilot_platform::installations::{
-    LANGUAGE_PACKAGES, VERSION_TIMEOUT, VersionAnswer, WindowsWingetProvider, cobol_environment,
-    find_executable, read_version, refreshed_environment_path,
+    LANGUAGE_PACKAGES, VERSION_TIMEOUT, VersionAnswer, WindowsWingetProvider, find_executable,
+    read_version, refreshed_environment_path, tool_environment,
 };
 use std::{env, fs, process::Command};
 
@@ -115,11 +115,7 @@ fn main() {
             .args(&step.args)
             .current_dir(&folder)
             .env("PATH", &path)
-            .envs(if step.program == "cobc" {
-                cobol_environment(&executable)
-            } else {
-                Vec::new()
-            })
+            .envs(tool_environment(&executable))
             .output()
             .unwrap_or_else(|error| fail(&format!("{} não rodou: {error}", step.program)));
         if !output.status.success() {
@@ -134,6 +130,7 @@ fn main() {
     let program = find_executable(&process.program, Some(path.as_os_str()))
         .unwrap_or_else(|| fail(&format!("{} não encontrado", process.program)));
     let output = Command::new(plain_path(&program))
+        .envs(tool_environment(&program))
         .args(&process.args)
         .current_dir(&folder)
         .env("PATH", &path)

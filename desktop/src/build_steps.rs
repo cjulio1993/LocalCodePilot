@@ -62,11 +62,9 @@ fn run_steps(
         if let Some(path) = path {
             command.env("PATH", path);
         }
-        if step.program == "cobc" {
-            command.envs(localcodepilot_platform::installations::cobol_environment(
-                &program,
-            ));
-        }
+        command.envs(localcodepilot_platform::installations::tool_environment(
+            &program,
+        ));
         localcodepilot_platform::installations::configure_background_command(&mut command);
         let mut child = command.spawn().map_err(|error| error.to_string())?;
         if let Ok(mut running) = current.lock() {

@@ -2424,7 +2424,8 @@ fn detect_in_directory(path: &Path, found: &mut Vec<RuntimeKind>) {
         .map(|language| language.kind)
         .filter(|runtime| {
             let count = sources[runtime.index()];
-            count >= 2 || (count == 1 && (runtime.starts() || entry_files[runtime.index()]))
+            // An entry file alone too: D is found only by main.d or app.d (T087).
+            count >= 2 || entry_files[runtime.index()] || (count == 1 && runtime.starts())
         });
     for runtime in by_manifest.chain(by_source) {
         if !(is_flutter && runtime == RuntimeKind::Dart) && !found.contains(&runtime) {
@@ -2853,6 +2854,13 @@ version = "0.1.0"
             ("main.jl", RuntimeKind::Julia),
             ("main.py", RuntimeKind::Python),
             ("main.rb", RuntimeKind::Ruby),
+            ("main.cob", RuntimeKind::Cobol),
+            ("main.d", RuntimeKind::D),
+            ("app.d", RuntimeKind::D),
+            ("main.nim", RuntimeKind::Nim),
+            ("main.ml", RuntimeKind::Ocaml),
+            ("main.erl", RuntimeKind::Erlang),
+            ("main.groovy", RuntimeKind::Groovy),
         ] {
             let folder = root.join(file.replace('.', "-"));
             fs::create_dir_all(&folder).unwrap();
@@ -2866,6 +2874,13 @@ version = "0.1.0"
         fs::create_dir_all(&other).unwrap();
         fs::write(other.join("ferramenta.pl"), "").unwrap();
         assert!(detect(&other).is_empty());
+        // make writes .d dependency files next to C sources: not a D project (T087).
+        let make = root.join("make");
+        fs::create_dir_all(&make).unwrap();
+        for file in ["a.c", "b.c", "a.d", "b.d"] {
+            fs::write(make.join(file), "").unwrap();
+        }
+        assert!(!detect(&make).contains(&RuntimeKind::D));
         fs::remove_dir_all(root).unwrap();
     }
 

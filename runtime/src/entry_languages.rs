@@ -779,6 +779,45 @@ mod tests {
         assert!(!has_ambiguous_entry(&units.project(&[RuntimeKind::Pascal])));
     }
 
+    #[test]
+    fn the_languages_of_t087_run_or_compile_their_entry_file() {
+        for (file, runtime, command) in [
+            ("main.rkt", RuntimeKind::Racket, "racket main.rkt"),
+            (
+                "main.lisp",
+                RuntimeKind::CommonLisp,
+                "sbcl --script main.lisp",
+            ),
+            ("main.ml", RuntimeKind::Ocaml, "ocaml main.ml"),
+            ("main.erl", RuntimeKind::Erlang, "escript main.erl"),
+            ("main.groovy", RuntimeKind::Groovy, "groovy main.groovy"),
+        ] {
+            let folder = Folder::new(&format!("t087-{runtime}").replace(' ', "-"));
+            folder.file(file, "");
+            assert_eq!(commands(&folder.project(&[runtime])), [command]);
+        }
+        for (file, runtime, compiler) in [
+            ("main.d", RuntimeKind::D, "dmd"),
+            ("main.nim", RuntimeKind::Nim, "nim"),
+            ("main.adb", RuntimeKind::Ada, "gnatmake"),
+        ] {
+            let folder = Folder::new(&format!("t087-{compiler}"));
+            folder.file(file, "");
+            let project = folder.project(&[runtime]);
+            let mut processes = Vec::new();
+            detect_entry_process(&project, &mut processes);
+            assert_eq!(processes[0].prepare[0].program, compiler);
+            let build = crate::build_languages::build_folder(&project.path).unwrap();
+            assert!(Path::new(&processes[0].program).starts_with(&build));
+        }
+        // Ada specs and other bodies next to main.adb do not make it ambiguous.
+        let ada = Folder::new("t087-ada-units");
+        ada.file("main.adb", "")
+            .file("util.adb", "")
+            .file("util.ads", "");
+        assert!(!has_ambiguous_entry(&ada.project(&[RuntimeKind::Ada])));
+    }
+
     fn commands(project: &Project) -> Vec<String> {
         let mut processes = Vec::new();
         detect_entry_process(project, &mut processes);
