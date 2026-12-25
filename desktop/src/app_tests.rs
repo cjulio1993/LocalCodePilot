@@ -949,6 +949,43 @@ fn runs_a_dependency_install_step_in_the_project_directory() {
 }
 
 #[test]
+fn a_plan_that_does_not_find_the_language_after_installing_fails_at_validation() {
+    // winget may answer that the package is already installed (or that an MSI has another
+    // version): the plan goes on, and the validation must still fail when no program answers.
+    use super::preparation_support::run_installation_plan;
+    use localcodepilot_core::environments::{
+        InstallationPlan, InstallationStep, InstallationStepKind,
+    };
+    use std::sync::atomic::AtomicBool;
+
+    let plan = InstallationPlan {
+        project_path: PathBuf::new(),
+        title: "Preparar ambiente".into(),
+        requirements: Vec::new(),
+        steps: vec![InstallationStep {
+            label: "Validar Linguagem".into(),
+            detail: String::new(),
+            source: None,
+            requires_elevation: false,
+            kind: InstallationStepKind::VerifyCommand {
+                program: "lcp-programa-que-nao-existe".into(),
+                args: vec!["--version".into()],
+                version_constraint: None,
+            },
+        }],
+    };
+    let (sender, _receiver) = mpsc::channel();
+    let Err(error) = run_installation_plan(&plan, &sender, &AtomicBool::new(false)) else {
+        panic!("the validation passed without the program");
+    };
+
+    assert_eq!(
+        error,
+        "lcp-programa-que-nao-existe não foi encontrado depois da instalação"
+    );
+}
+
+#[test]
 fn a_missing_language_with_a_winget_package_is_prepared_with_the_environment() {
     use localcodepilot_platform::installations::{LANGUAGE_PACKAGES, language_package_for};
     for program in [
