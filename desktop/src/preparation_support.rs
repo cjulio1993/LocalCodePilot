@@ -525,6 +525,42 @@ pub(super) fn resolve_environment_plan_with_tools_directory(
         });
     }
 
+    // Languages installed from the program the project starts with (T085): one entry per
+    // language, even when several of its programs are missing (mix and elixir).
+    let mut languages = Vec::new();
+    for program in &environment.missing_programs {
+        if let Some(package) = language_package_for(program)
+            && !languages.contains(&package)
+        {
+            languages.push(package);
+        }
+    }
+    for package in languages {
+        steps.extend(WindowsWingetProvider.resolve_language_installation(package, project_path)?);
+        steps.push(InstallationStep {
+            label: "Atualizar o ambiente do LocalCodePilot".into(),
+            detail: format!(
+                "Recarregar o PATH depois da instalação de {}",
+                package.language
+            ),
+            source: Some("Windows".into()),
+            requires_elevation: false,
+            kind: InstallationStepKind::RefreshEnvironment,
+        });
+        let (program, args) = package.verify;
+        steps.push(InstallationStep {
+            label: format!("Validar {}", package.language),
+            detail: format!("Confirmar que {program} responde"),
+            source: None,
+            requires_elevation: false,
+            kind: InstallationStepKind::VerifyCommand {
+                program: program.into(),
+                args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+                version_constraint: None,
+            },
+        });
+    }
+
     if environment
         .missing_programs
         .iter()

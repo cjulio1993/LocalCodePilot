@@ -58,7 +58,7 @@ pub const LANGUAGE_PACKAGES: &[LanguagePackage] = &[
     LanguagePackage {
         language: "Julia",
         programs: &["julia"],
-        packages: &[("Julialang.Juliaup", "Julia (juliaup)")],
+        packages: &[("Julialang.Julia", "Julia")],
         verify: ("julia", &["--version"]),
     },
     LanguagePackage {
@@ -757,10 +757,11 @@ fn parse_winget_versions(output: &str) -> Vec<String> {
                 .is_some_and(|value| value.is_ascii_digit())
         })
         .filter_map(|line| line.split_whitespace().next())
+        // RubyInstaller numbers its builds after a hyphen ("3.4.13-1").
         .filter(|value| {
             value
                 .chars()
-                .all(|character| character.is_ascii_digit() || character == '.')
+                .all(|character| character.is_ascii_digit() || matches!(character, '.' | '-'))
         })
         .map(str::to_owned)
         .collect::<Vec<_>>();
@@ -771,7 +772,7 @@ fn parse_winget_versions(output: &str) -> Vec<String> {
 
 fn version_components(value: &str) -> Vec<u64> {
     value
-        .split('.')
+        .split(['.', '-'])
         .map(|part| part.parse().unwrap_or(0))
         .collect()
 }

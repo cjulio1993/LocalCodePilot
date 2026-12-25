@@ -92,7 +92,7 @@ use localcodepilot_platform::{
     filesystem::{FilesystemProjectSource, legacy_installation_root, without_legacy_root},
     installations::{
         ProgramInventory, WindowsWingetProvider, configure_background_command, find_executable,
-        inspect_program, managed_bin_directory, refreshed_environment_path,
+        inspect_program, language_package_for, managed_bin_directory, refreshed_environment_path,
     },
     ports::{
         PortAvailability, PortOwner, ProcessSnapshot, answers_http, inspect_tcp_port,
@@ -438,10 +438,17 @@ impl ProjectEnvironment {
         } else if let [program] = self.missing_programs.as_slice()
             && let Some(language) = language_the_app_does_not_install(program)
         {
-            // The junior reads what to do without opening "Detalhes".
-            Some(format!(
-                "O LocalCodePilot ainda não instala {language}. Instale {language} e use Atualizar."
-            ))
+            // The junior reads what to do without opening "Detalhes". On Windows the app
+            // installs most of these languages (T085): "Preparar ambiente" is the action.
+            Some(
+                if cfg!(target_os = "windows") && language_package_for(program).is_some() {
+                    format!("Instale {language}")
+                } else {
+                    format!(
+                        "O LocalCodePilot ainda não instala {language}. Instale {language} e use Atualizar."
+                    )
+                },
+            )
         } else if !self.missing_programs.is_empty() {
             Some(format!("Instale: {}", self.missing_programs.join(", ")))
         } else if !self.missing_php_extensions.is_empty() {
@@ -502,6 +509,7 @@ impl ProjectEnvironment {
         }) || self.missing_programs.iter().any(|program| {
             matches!(program.as_str(), "composer" | "pnpm" | "yarn" | "bun")
                 || is_build_tool(program)
+                || language_package_for(program).is_some()
         }) || !self.missing_php_extensions.is_empty()
     }
 
