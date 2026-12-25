@@ -92,7 +92,7 @@ pub const LANGUAGE_PACKAGES: &[LanguagePackage] = &[
             ("Erlang.ErlangOTP", "Erlang/OTP"),
             ("Elixir.Elixir", "Elixir"),
         ],
-        verify: ("elixir", &["--version"]),
+        verify: ("elixir", &["-e", "IO.puts(System.version())"]),
     },
     LanguagePackage {
         language: "Swift",
@@ -982,6 +982,18 @@ mod tests {
         assert_eq!(
             parse_winget_versions(output),
             ["24.1.0", "22.12.0", "20.18.1"]
+        );
+        // RubyInstaller builds: the number after the hyphen orders them too.
+        assert_eq!(
+            parse_winget_versions(
+                "Version
+-------
+3.4.6-1
+3.4.13-1
+3.4.4-2
+"
+            ),
+            ["3.4.13-1", "3.4.6-1", "3.4.4-2"]
         );
     }
 

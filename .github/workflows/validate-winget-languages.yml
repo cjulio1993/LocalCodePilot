@@ -68,5 +68,13 @@ jobs:
             Repair-WinGetPackageManager -AllUsers -Latest
           }
           winget --version
+      # The runner image brings an older sbt, and the sbt installer refuses to go over it.
+      - name: Remove the sbt of the runner image
+        if: matrix.language == 'scala'
+        shell: pwsh
+        run: |
+          winget uninstall --name sbt --silent --disable-interactivity --accept-source-agreements
+          if (Test-Path "${env:ProgramFiles(x86)}\sbt") { choco uninstall sbt -y --no-progress }
+          if (Test-Path "${env:ProgramFiles(x86)}\sbt") { Remove-Item -Recurse -Force "${env:ProgramFiles(x86)}\sbt" }
       - name: Install, find and run ${{ matrix.language }}
         run: cargo run --locked -p localcodepilot-platform --example winget_language_package_check -- ${{ matrix.language }}
