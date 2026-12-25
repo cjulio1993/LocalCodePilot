@@ -918,6 +918,7 @@ impl LocalCodePilot {
                 }
                 continue;
             };
+            let shared_port = check.shared && matches!(check.listener, PortListener::Foreign(_));
             let port_is_listening = match check.listener {
                 PortListener::Project(_) => {
                     running.verified_listener = check.verified;
@@ -943,6 +944,7 @@ impl LocalCodePilot {
                     now.duration_since(running.last_output_at),
                     running.compiles,
                     running.foreign_listener.is_some(),
+                    shared_port,
                 ) {
                     let failure = match &running.foreign_listener {
                         Some(owner) => ProcessFailure::PortTaken {
@@ -997,7 +999,11 @@ impl LocalCodePilot {
                     }
                 } else {
                     let unavailable_since = running.port_unavailable_since.get_or_insert(now);
-                    if now.duration_since(*unavailable_since) >= PROCESS_PORT_LOSS_GRACE {
+                    // Shared with another program: the browser reaches that program now, so no
+                    // grace (the project's port was found in its log, after it started).
+                    if shared_port
+                        || now.duration_since(*unavailable_since) >= PROCESS_PORT_LOSS_GRACE
+                    {
                         // Another program holding the port is a different problem from a server
                         // that stopped answering, and the card says which one it was.
                         let failure = match &running.foreign_listener {

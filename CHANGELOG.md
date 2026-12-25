@@ -6,6 +6,14 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ## [Não publicado]
 
+### Alterado
+
+- Um programa que roda e termina sozinho com sucesso (código 0), como um script ou um programa de linha de comando, deixa o card em **Parado** com "O programa terminou com sucesso." e **Ver logs**, para ver a saída. Antes, o card voltava a "Pronto para iniciar." e parecia que nada tinha acontecido. Ao reabrir o app, o resultado antigo não aparece.
+
+### Corrigido
+
+- No Windows, um projeto que só diz a porta no log e outro programa escutando em 127.0.0.1 na mesma porta: o card mostrava **Rodando** com o site do outro programa por até 30 segundos antes do aviso. Agora o aviso "Outro programa está usando a porta …" aparece em poucos segundos.
+
 ## [1.0.0-rc.3] - 2026-12-24
 
 ### Adicionado

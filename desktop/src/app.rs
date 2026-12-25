@@ -2062,11 +2062,14 @@ mod port_check_tests {
             port: checked,
             listener,
             verified,
+            shared,
         } = std::thread::spawn(move || check_project_port(port, None, std::process::id()))
             .join()
             .unwrap();
         assert_eq!(checked, port);
         assert!(matches!(listener, PortListener::Project(_)), "{listener:?}");
+        // Only this test listens on the port: nothing shares it.
+        assert!(!shared);
         // Where the system names the owner, it is confirmed with its start time.
         if let PortListener::Project(Some(process_id)) = listener {
             assert_eq!(
