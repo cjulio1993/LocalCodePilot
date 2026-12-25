@@ -586,7 +586,14 @@ impl LocalCodePilot {
                                 })
                         })
                         .flatten();
+                        // Only once the port is confirmed as the project's (see the card).
+                        let port_confirmed = self
+                            .managed
+                            .running
+                            .get(&command.id)
+                            .is_some_and(|running| running.port_confirmed);
                         let server_url = if command.state == ProcessState::Running
+                            && port_confirmed
                             && process_exposes_application_url(project, &command)
                         {
                             self.managed.running

@@ -173,6 +173,9 @@ pub(super) struct RunningProcess {
     pub(super) verified_listener: Option<VerifiedListener>,
     /// Another program listening on the port reserved for this process.
     pub(super) foreign_listener: Option<PortOwner>,
+    /// The last port check found this process (or a child) listening, and nobody else: only
+    /// then the card offers "Abrir site", so it never opens another program's site.
+    pub(super) port_confirmed: bool,
     pub(super) http_health: Option<HttpHealthCheckResult>,
     pub(super) http_health_receiver: Option<Receiver<HttpHealthCheckResult>>,
     pub(super) last_http_health_check: Option<Instant>,

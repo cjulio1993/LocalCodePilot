@@ -1229,7 +1229,9 @@ impl LocalCodePilot {
             .filter(|process| process_exposes_application_url(project, process))
             .find_map(|process| {
                 let running = self.managed.running.get(&process.id)?;
-                if running.finished {
+                // Not before the app knows the port is the project's: another program may
+                // answer on it (Windows shares a port between :: and 127.0.0.1).
+                if running.finished || !running.port_confirmed {
                     return None;
                 }
                 running

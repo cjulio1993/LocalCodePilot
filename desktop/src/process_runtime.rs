@@ -332,6 +332,7 @@ impl LocalCodePilot {
                         port_unavailable_since: None,
                         verified_listener: None,
                         foreign_listener: None,
+                        port_confirmed: false,
                         http_health: None,
                         http_health_receiver: None,
                         last_http_health_check: None,
@@ -923,13 +924,18 @@ impl LocalCodePilot {
                 PortListener::Project(_) => {
                     running.verified_listener = check.verified;
                     running.foreign_listener = None;
+                    running.port_confirmed = true;
                     true
                 }
                 PortListener::Foreign(owner) => {
                     running.foreign_listener = Some(owner);
+                    running.port_confirmed = false;
                     false
                 }
-                PortListener::None => false,
+                PortListener::None => {
+                    running.port_confirmed = false;
+                    false
+                }
             };
             if state == ProcessState::Starting {
                 if port_is_listening {
