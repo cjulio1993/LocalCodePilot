@@ -14,7 +14,7 @@ O CI falha se a versão do app não tiver a sua seção válida aqui.
 
 - Iniciar sobe serviços de perfis e de mais de um arquivo Compose no projeto.
 - Ao fechar com projetos rodando, o app mostra quais vão parar e pede confirmação.
-- Iniciar reconhece mais projetos de arquivo único, Gradle e PHP com public/.
+- Ambientes de projetos: inicie e pare vários projetos juntos, na ordem que você escolher.
 
 ## 1.0.0-rc.2
 

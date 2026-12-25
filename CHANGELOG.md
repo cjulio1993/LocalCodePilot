@@ -6,14 +6,11 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ## [Não publicado]
 
-### Adicionado
-
-- **Ambientes de projetos**, em Projetos: junte projetos já encontrados (por exemplo, frontend, API e worker, ou um Compose e uma API) com um nome e uma ordem de início. **Iniciar** sobe um projeto por vez, na ordem, e só passa ao próximo quando o atual está rodando; cada projeto mostra as confirmações de sempre, e se um falhar ou tiver a confirmação cancelada, os seguintes não iniciam. **Parar** só para o que aquele início do ambiente subiu, e diz quais projetos antes de confirmar. **Detalhes** do ambiente mostra o resultado de cada projeto e leva à página dele. Os ambientes ficam salvos entre aberturas do app, e a busca os encontra pelo nome.
-
 ## [1.0.0-rc.3] - 2026-12-24
 
 ### Adicionado
 
+- **Ambientes de projetos**, em Projetos: junte projetos já encontrados (por exemplo, frontend, API e worker, ou um Compose e uma API) com um nome e uma ordem de início. **Iniciar** sobe um projeto por vez, na ordem, e só passa ao próximo quando o atual está rodando; cada projeto mostra as confirmações de sempre, e se um falhar ou tiver a confirmação cancelada, os seguintes não iniciam. **Parar** só para o que aquele início do ambiente subiu, e diz quais projetos antes de confirmar. **Detalhes** do ambiente mostra o resultado de cada projeto e leva à página dele. Os ambientes ficam salvos entre aberturas do app, e a busca os encontra pelo nome.
 - **Reconstruir**, em Outras ações, para cada serviço cuja imagem o Compose constrói: refaz a imagem e atualiza o serviço, junto com os serviços que usam a mesma imagem (como os workers de uma API), depois de uma confirmação que lista quais entram. É o equivalente a `docker compose up -d --build <serviço>`.
 
 ### Alterado
