@@ -101,12 +101,14 @@ jobs:
             Repair-WinGetPackageManager -AllUsers -Latest
           }
           winget --version
-      # The runner image brings MSYS2 in C:\msys64: move it away so winget installs a new one,
-      # as on a clean computer.
-      - name: Move the MSYS2 of the runner image away
+      # The runner image brings MSYS2 in C:\msys64, a MinGW in C:\mingw64 and Strawberry Perl's
+      # GCC and NASM: move them away so the app installs its own, as on a clean computer.
+      - name: Move the compilers of the runner image away
         shell: pwsh
         run: |
-          if (Test-Path C:\msys64) { Rename-Item C:\msys64 C:\msys64-imagem }
+          foreach ($folder in 'C:\msys64', 'C:\mingw64', 'C:\Strawberry') {
+            if (Test-Path $folder) { Rename-Item $folder "$folder-imagem" -ErrorAction Continue }
+          }
           exit 0
       - name: Install, find, compile and run ${{ matrix.language }}
         run: cargo run --locked -p localcodepilot-runtime --example compiled_language_check -- ${{ matrix.language }}

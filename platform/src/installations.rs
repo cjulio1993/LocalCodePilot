@@ -183,19 +183,22 @@ const MSYS2_PACKAGE_ID: &str = "MSYS2.MSYS2";
 pub const MSYS2_BASH: &str = r"C:\msys64\usr\bin\bash.exe";
 
 /// What GnuCOBOL needs to compile outside the MSYS2 shell (T086): built for MSYS2, `cobc`
-/// looks for its configuration under a POSIX path such as `/ucrt64/share`. The folders next
-/// to the program found are given instead, unless the user set them.
+/// looks for its configuration under a POSIX path such as `/ucrt64/share`, and calls the
+/// first `gcc` in `PATH`, which may be another MinGW without `libcob.h`. The folders and
+/// the GCC next to the program found are given instead, unless the user set them.
 pub fn cobol_environment(cobc: &Path) -> Vec<(&'static str, PathBuf)> {
     let Some(root) = cobc.parent().and_then(Path::parent) else {
         return Vec::new();
     };
     let share = root.join("share").join("gnucobol");
+    let gcc = root.join("bin").join(if cfg!(windows) { "gcc.exe" } else { "gcc" });
     [
         ("COB_CONFIG_DIR", share.join("config")),
         ("COB_COPY_DIR", share.join("copy")),
+        ("COB_CC", gcc),
     ]
     .into_iter()
-    .filter(|(name, folder)| env::var_os(name).is_none() && folder.is_dir())
+    .filter(|(name, path)| env::var_os(name).is_none() && path.exists())
     .collect()
 }
 
