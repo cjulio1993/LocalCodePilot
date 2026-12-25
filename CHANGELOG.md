@@ -8,6 +8,7 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ### Adicionado
 
+- O LocalCodePilot reconhece e inicia projetos de **Racket, Common Lisp, D, Nim, OCaml, Ada, Erlang e Groovy** com um arquivo de entrada (`main.rkt`, `main.lisp`, `main.d`, `main.nim`, `main.ml`, `main.adb`, `main.erl`, `main.groovy`…). D, Nim e Ada compilam numa pasta fora do projeto. No Windows, **Preparar ambiente** instala o SBCL, o DMD, o Erlang/OTP e o Groovy (com o Java 21) pelo winget, e o Nim, o OCaml e o GNAT pelo MSYS2. O Racket ainda não é instalado pelo app: o pacote do winget não confere com o instalador, e o cartão diz para instalá-lo.
 - O LocalCodePilot reconhece e inicia projetos de **COBOL, Fortran, Pascal e Assembly (NASM)** com um arquivo de entrada (`main.cob`, `main.f90`, `main.pas`, `main.asm`… ou o único arquivo da linguagem na pasta): **Iniciar** compila numa pasta fora do projeto e executa o programa. No Windows, quando falta a linguagem, o card diz "Instale COBOL" e **Preparar ambiente** instala o GnuCOBOL, o gfortran e o NASM com o GCC pelo MSYS2 (o pacote `MSYS2.MSYS2` do winget e o `pacman`), e o Free Pascal pelo winget, com permissão de administrador. A CI instala as quatro num Windows limpo, compila e roda um programa de teste.
 - No Windows, **Preparar ambiente** instala mais nove linguagens pelo `winget` quando o projeto precisa delas e elas não estão no computador: Ruby, Julia, Perl (Strawberry Perl), R, Lua, Deno, Elixir (com o Erlang), Swift e Scala (com o sbt). O card diz "Instale Julia" e oferece **Preparar ambiente**; a janela mostra cada etapa e a origem do pacote. Numa máquina Windows limpa da CI, cada uma é instalada pelos mesmos pacotes e etapas, encontrada com a versão instalada e usada para rodar um programa de teste. Nos outros sistemas, o card continua dizendo que o app ainda não instala a linguagem.
 
@@ -17,6 +18,7 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ### Corrigido
 
+- Depois de instalar uma linguagem, o app encontra o programa mesmo quando o instalador põe no PATH uma variável que ele acabou de criar (como `%GROOVY_HOME%\bin`).
 - No Windows, um projeto que só diz a porta no log e outro programa escutando em 127.0.0.1 na mesma porta: o card mostrava **Rodando** com o site do outro programa por até 30 segundos antes do aviso. Agora o aviso "Outro programa está usando a porta …" aparece em poucos segundos.
 
 ## [1.0.0-rc.3] - 2026-12-24
