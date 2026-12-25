@@ -35,6 +35,86 @@ pub const BUILD_TOOL_PACKAGES: [(&str, &str, &str); 2] = [
     ("meson", "mesonbuild.meson", "Meson"),
 ];
 
+/// A language the app starts and installs from winget when its program is missing: the
+/// programs that call for it, the packages in installation order (Erlang before Elixir) and
+/// the program and arguments that confirm it works.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LanguagePackage {
+    pub language: &'static str,
+    pub programs: &'static [&'static str],
+    pub packages: &'static [(&'static str, &'static str)],
+    pub verify: (&'static str, &'static [&'static str]),
+}
+
+/// Languages installed from the program a project starts with (T085). The version is the
+/// latest winget offers: these projects rarely pin one.
+pub const LANGUAGE_PACKAGES: &[LanguagePackage] = &[
+    LanguagePackage {
+        language: "Ruby",
+        programs: &["ruby", "bundle", "rackup"],
+        packages: &[("RubyInstallerTeam.RubyWithDevKit.3.4", "Ruby")],
+        verify: ("ruby", &["--version"]),
+    },
+    LanguagePackage {
+        language: "Julia",
+        programs: &["julia"],
+        packages: &[("Julialang.Julia", "Julia")],
+        verify: ("julia", &["--version"]),
+    },
+    LanguagePackage {
+        language: "Perl",
+        programs: &["perl"],
+        packages: &[("StrawberryPerl.StrawberryPerl", "Strawberry Perl")],
+        verify: ("perl", &["-v"]),
+    },
+    LanguagePackage {
+        language: "R",
+        programs: &["Rscript", "R"],
+        packages: &[("RProject.R", "R")],
+        verify: ("Rscript", &["--version"]),
+    },
+    LanguagePackage {
+        language: "Lua",
+        programs: &["lua"],
+        packages: &[("DEVCOM.Lua", "Lua")],
+        verify: ("lua", &["-v"]),
+    },
+    LanguagePackage {
+        language: "Deno",
+        programs: &["deno"],
+        packages: &[("DenoLand.Deno", "Deno")],
+        verify: ("deno", &["--version"]),
+    },
+    LanguagePackage {
+        language: "Elixir",
+        programs: &["elixir", "mix", "iex"],
+        packages: &[
+            ("Erlang.ErlangOTP", "Erlang/OTP"),
+            ("Elixir.Elixir", "Elixir"),
+        ],
+        verify: ("elixir", &["-e", "IO.puts(System.version())"]),
+    },
+    LanguagePackage {
+        language: "Swift",
+        programs: &["swift"],
+        packages: &[("Swift.Toolchain", "Swift")],
+        verify: ("swift", &["--version"]),
+    },
+    LanguagePackage {
+        language: "Scala",
+        programs: &["sbt"],
+        packages: &[("sbt.sbt", "sbt")],
+        verify: ("sbt", &["--script-version"]),
+    },
+];
+
+/// The language package a missing program calls for, if the app installs it.
+pub fn language_package_for(program: &str) -> Option<&'static LanguagePackage> {
+    LANGUAGE_PACKAGES
+        .iter()
+        .find(|package| package.programs.contains(&program))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProgramInventory {
     pub command: String,
@@ -139,6 +219,28 @@ impl WindowsWingetProvider {
             working_directory,
             matches,
         )
+    }
+
+    /// The installation steps of a language the app installs from winget (T085), one per
+    /// package, each with the latest version winget offers.
+    pub fn resolve_language_installation(
+        &self,
+        package: &LanguagePackage,
+        working_directory: &Path,
+    ) -> Result<Vec<InstallationStep>, String> {
+        package
+            .packages
+            .iter()
+            .map(|(package_id, display_name)| {
+                self.resolve_package_installation(
+                    package_id,
+                    display_name,
+                    "a versão mais recente",
+                    working_directory,
+                    |_, _| Some(true),
+                )
+            })
+            .collect()
     }
 
     /// The latest CMake or Meson from winget, for a C/C++ project that compiles before it
@@ -655,10 +757,11 @@ fn parse_winget_versions(output: &str) -> Vec<String> {
                 .is_some_and(|value| value.is_ascii_digit())
         })
         .filter_map(|line| line.split_whitespace().next())
+        // RubyInstaller numbers its builds after a hyphen ("3.4.13-1").
         .filter(|value| {
             value
                 .chars()
-                .all(|character| character.is_ascii_digit() || character == '.')
+                .all(|character| character.is_ascii_digit() || matches!(character, '.' | '-'))
         })
         .map(str::to_owned)
         .collect::<Vec<_>>();
@@ -669,7 +772,7 @@ fn parse_winget_versions(output: &str) -> Vec<String> {
 
 fn version_components(value: &str) -> Vec<u64> {
     value
-        .split('.')
+        .split(['.', '-'])
         .map(|part| part.parse().unwrap_or(0))
         .collect()
 }
@@ -879,6 +982,18 @@ mod tests {
         assert_eq!(
             parse_winget_versions(output),
             ["24.1.0", "22.12.0", "20.18.1"]
+        );
+        // RubyInstaller builds: the number after the hyphen orders them too.
+        assert_eq!(
+            parse_winget_versions(
+                "Version
+-------
+3.4.6-1
+3.4.13-1
+3.4.4-2
+"
+            ),
+            ["3.4.13-1", "3.4.6-1", "3.4.4-2"]
         );
     }
 

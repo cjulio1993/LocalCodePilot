@@ -949,6 +949,77 @@ fn runs_a_dependency_install_step_in_the_project_directory() {
 }
 
 #[test]
+fn a_plan_that_does_not_find_the_language_after_installing_fails_at_validation() {
+    // winget may answer that the package is already installed (or that an MSI has another
+    // version): the plan goes on, and the validation must still fail when no program answers.
+    use super::preparation_support::run_installation_plan;
+    use localcodepilot_core::environments::{
+        InstallationPlan, InstallationStep, InstallationStepKind,
+    };
+    use std::sync::atomic::AtomicBool;
+
+    let plan = InstallationPlan {
+        project_path: PathBuf::new(),
+        title: "Preparar ambiente".into(),
+        requirements: Vec::new(),
+        steps: vec![InstallationStep {
+            label: "Validar Linguagem".into(),
+            detail: String::new(),
+            source: None,
+            requires_elevation: false,
+            kind: InstallationStepKind::VerifyCommand {
+                program: "lcp-programa-que-nao-existe".into(),
+                args: vec!["--version".into()],
+                version_constraint: None,
+            },
+        }],
+    };
+    let (sender, _receiver) = mpsc::channel();
+    let Err(error) = run_installation_plan(&plan, &sender, &AtomicBool::new(false)) else {
+        panic!("the validation passed without the program");
+    };
+
+    assert_eq!(
+        error,
+        "lcp-programa-que-nao-existe não foi encontrado depois da instalação"
+    );
+}
+
+#[test]
+fn a_missing_language_with_a_winget_package_is_prepared_with_the_environment() {
+    use localcodepilot_platform::installations::{LANGUAGE_PACKAGES, language_package_for};
+    for program in [
+        "julia", "ruby", "perl", "Rscript", "lua", "deno", "mix", "swift", "sbt",
+    ] {
+        let environment = ProjectEnvironment {
+            command_count: 1,
+            missing_programs: vec![program.into()],
+            ..ProjectEnvironment::default()
+        };
+        assert!(environment.needs_environment_preparation(), "{program}");
+        assert_eq!(
+            environment.can_prepare_environment(),
+            cfg!(target_os = "windows"),
+            "{program}"
+        );
+        // Windows: the card names the language and offers Preparar ambiente; elsewhere it
+        // says the app does not install it yet.
+        let reason = environment.problem_details().unwrap();
+        if cfg!(target_os = "windows") {
+            assert!(reason.starts_with("Instale "), "{reason}");
+        } else {
+            assert!(reason.contains("ainda não instala"), "{reason}");
+        }
+    }
+    // Erlang comes before Elixir; Kotlin and the Scala CLI are not installed (yet).
+    let elixir = language_package_for("elixir").unwrap();
+    assert_eq!(elixir.packages[0].0, "Erlang.ErlangOTP");
+    assert_eq!(elixir.packages[1].0, "Elixir.Elixir");
+    assert!(language_package_for("kotlinc").is_none() && language_package_for("scala").is_none());
+    assert_eq!(LANGUAGE_PACKAGES.len(), 9);
+}
+
+#[test]
 fn a_language_the_app_does_not_install_is_named_with_what_to_do() {
     assert_eq!(language_the_app_does_not_install("julia"), Some("Julia"));
     assert_eq!(language_the_app_does_not_install("Rscript"), Some("R"));
