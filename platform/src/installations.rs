@@ -191,7 +191,9 @@ pub fn cobol_environment(cobc: &Path) -> Vec<(&'static str, PathBuf)> {
         return Vec::new();
     };
     let share = root.join("share").join("gnucobol");
-    let gcc = root.join("bin").join(if cfg!(windows) { "gcc.exe" } else { "gcc" });
+    let gcc = root
+        .join("bin")
+        .join(if cfg!(windows) { "gcc.exe" } else { "gcc" });
     [
         ("COB_CONFIG_DIR", share.join("config")),
         ("COB_COPY_DIR", share.join("copy")),
