@@ -26,10 +26,14 @@ pub enum RuntimeKind {
     R,
     Julia,
     Zig,
+    Cobol,
+    Fortran,
+    Pascal,
+    Assembly,
 }
 
 impl RuntimeKind {
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 27] = [
         Self::Rust,
         Self::Node,
         Self::Php,
@@ -53,6 +57,10 @@ impl RuntimeKind {
         Self::R,
         Self::Julia,
         Self::Zig,
+        Self::Cobol,
+        Self::Fortran,
+        Self::Pascal,
+        Self::Assembly,
     ];
 
     pub fn from_source_extension(extension: &str) -> Option<Self> {
@@ -107,6 +115,10 @@ impl fmt::Display for RuntimeKind {
             Self::R => "R",
             Self::Julia => "Julia",
             Self::Zig => "Zig",
+            Self::Cobol => "COBOL",
+            Self::Fortran => "Fortran",
+            Self::Pascal => "Pascal",
+            Self::Assembly => "Assembly",
         })
     }
 }

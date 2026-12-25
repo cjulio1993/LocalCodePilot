@@ -435,20 +435,16 @@ impl ProjectEnvironment {
                 "latest" | "stable" => format!("Instale {}", requirement.runtime),
                 version => format!("Instale {} {version}", requirement.runtime),
             })
-        } else if let [program] = self.missing_programs.as_slice()
-            && let Some(language) = language_the_app_does_not_install(program)
-        {
+        } else if let Some((language, installs)) = missing_language(&self.missing_programs) {
             // The junior reads what to do without opening "Detalhes". On Windows the app
             // installs most of these languages (T085): "Preparar ambiente" is the action.
-            Some(
-                if cfg!(target_os = "windows") && language_package_for(program).is_some() {
-                    format!("Instale {language}")
-                } else {
-                    format!(
-                        "O LocalCodePilot ainda não instala {language}. Instale {language} e use Atualizar."
-                    )
-                },
-            )
+            Some(if cfg!(target_os = "windows") && installs {
+                format!("Instale {language}")
+            } else {
+                format!(
+                    "O LocalCodePilot ainda não instala {language}. Instale {language} e use Atualizar."
+                )
+            })
         } else if !self.missing_programs.is_empty() {
             Some(format!("Instale: {}", self.missing_programs.join(", ")))
         } else if !self.missing_php_extensions.is_empty() {
@@ -1938,6 +1934,10 @@ fn runtime_color(runtime: RuntimeKind) -> Color32 {
         RuntimeKind::R => Color32::from_rgb(39, 109, 195).gamma_multiply(1.4),
         RuntimeKind::Julia => Color32::from_rgb(149, 88, 178),
         RuntimeKind::Zig => Color32::from_rgb(247, 164, 29),
+        RuntimeKind::Cobol => Color32::from_rgb(0, 92, 165),
+        RuntimeKind::Fortran => Color32::from_rgb(77, 65, 177),
+        RuntimeKind::Pascal => Color32::from_rgb(176, 160, 40),
+        RuntimeKind::Assembly => Color32::from_rgb(110, 76, 19),
     }
 }
 
@@ -2233,6 +2233,25 @@ mod output_tests {
 #[path = "app_tests.rs"]
 mod tests;
 
+/// The language behind the missing programs when they all belong to one: "Instale Assembly"
+/// instead of "Instale: gcc, nasm" (T086). The flag says whether Windows installs it.
+pub(super) fn missing_language(programs: &[String]) -> Option<(&'static str, bool)> {
+    if let [program] = programs {
+        let language = language_the_app_does_not_install(program)?;
+        return Some((language, language_package_for(program).is_some()));
+    }
+    let package = programs
+        .iter()
+        .find_map(|program| language_package_for(program))?;
+    programs
+        .iter()
+        .all(|program| {
+            package.programs.contains(&program.as_str())
+                || package.brings.contains(&program.as_str())
+        })
+        .then_some((package.language, true))
+}
+
 /// The language behind a program the app starts but does not install yet: the card names it
 /// instead of the bare program ("Instale: julia").
 pub(super) fn language_the_app_does_not_install(program: &str) -> Option<&'static str> {
@@ -2247,6 +2266,10 @@ pub(super) fn language_the_app_does_not_install(program: &str) -> Option<&'stati
         "kotlin" | "kotlinc" => "Kotlin",
         "sbt" | "scala" | "scala-cli" => "Scala",
         "deno" => "Deno",
+        "cobc" => "COBOL",
+        "gfortran" => "Fortran",
+        "fpc" => "Pascal",
+        "nasm" => "Assembly",
         _ => return None,
     })
 }

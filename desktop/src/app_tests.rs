@@ -1016,7 +1016,26 @@ fn a_missing_language_with_a_winget_package_is_prepared_with_the_environment() {
     assert_eq!(elixir.packages[0].0, "Erlang.ErlangOTP");
     assert_eq!(elixir.packages[1].0, "Elixir.Elixir");
     assert!(language_package_for("kotlinc").is_none() && language_package_for("scala").is_none());
-    assert_eq!(LANGUAGE_PACKAGES.len(), 9);
+    assert_eq!(LANGUAGE_PACKAGES.len(), 13);
+    // The old languages of T086: GnuCOBOL, gfortran and NASM come from MSYS2 with pacman.
+    for program in ["cobc", "gfortran", "nasm"] {
+        let package = language_package_for(program).unwrap();
+        assert_eq!(package.packages[0].0, "MSYS2.MSYS2");
+        assert!(package.pacman.is_some());
+    }
+    assert_eq!(
+        language_package_for("fpc").unwrap().packages[0].0,
+        "FreePascal.FreePascalCompiler"
+    );
+    // GCC alone is not a call for Assembly; with NASM it is part of it.
+    assert!(language_package_for("gcc").is_none());
+    let missing = |programs: &[&str]| {
+        super::missing_language(&programs.iter().map(|p| (*p).to_owned()).collect::<Vec<_>>())
+    };
+    assert_eq!(missing(&["gcc", "nasm"]), Some(("Assembly", true)));
+    assert_eq!(missing(&["cobc"]), Some(("COBOL", true)));
+    assert_eq!(missing(&["gcc"]), None);
+    assert_eq!(missing(&["cobc", "nasm"]), None);
 }
 
 #[test]

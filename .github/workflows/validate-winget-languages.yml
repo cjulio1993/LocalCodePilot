@@ -16,6 +16,8 @@ on:
       - "platform/src/languages.rs"
       - "platform/examples/winget_language_check.rs"
       - "platform/examples/winget_language_package_check.rs"
+      - "runtime/examples/compiled_language_check.rs"
+      - "runtime/src/entry_languages.rs"
 
 permissions:
   contents: read
@@ -78,3 +80,33 @@ jobs:
           if (Test-Path "${env:ProgramFiles(x86)}\sbt") { Remove-Item -Recurse -Force "${env:ProgramFiles(x86)}\sbt" }
       - name: Install, find and run ${{ matrix.language }}
         run: cargo run --locked -p localcodepilot-platform --example winget_language_package_check -- ${{ matrix.language }}
+
+  install-compiled:
+    name: Install and start ${{ matrix.language }} (T086)
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [cobol, fortran, pascal, assembly]
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Make sure winget is available
+        shell: pwsh
+        run: |
+          if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+            Install-PackageProvider -Name NuGet -Force | Out-Null
+            Install-Module -Name Microsoft.WinGet.Client -Force -Repository PSGallery | Out-Null
+            Repair-WinGetPackageManager -AllUsers -Latest
+          }
+          winget --version
+      # The runner image brings MSYS2 in C:\msys64: move it away so winget installs a new one,
+      # as on a clean computer.
+      - name: Move the MSYS2 of the runner image away
+        shell: pwsh
+        run: |
+          if (Test-Path C:\msys64) { Rename-Item C:\msys64 C:\msys64-imagem }
+          exit 0
+      - name: Install, find, compile and run ${{ matrix.language }}
+        run: cargo run --locked -p localcodepilot-runtime --example compiled_language_check -- ${{ matrix.language }}

@@ -95,16 +95,17 @@ Reconhecer um projeto não significa que todo o fluxo de preparação, execuçã
 | Dart (`bin/main.dart`, `bin/server.dart`, `bin/<pacote>.dart`) | Sim | Sim | Implementação inicial não validada | Sim | Sim, quando o programa é um servidor web |
 | Flutter | Sim | Sim | Não | Sim: web (`web-server`, porta 4180) e Windows | Flutter web sim; o app desktop abre a própria janela |
 | .NET (C#, F#) | Sim | Sim | Não | Sim (`dotnet run --project`) | Sim, na porta do `launchSettings.json` |
-| Ruby (Rails, Rack, Sinatra) | Sim | Sim | Não; `bundle install` em `vendor/bundle` do projeto | Sim (`bin/rails server`, `rackup`, `ruby app.rb`) | Sim |
-| Deno | Sim | Sim | Não | Sim (`deno task dev` ou `deno run main.ts`) | Sim |
+| Ruby (Rails, Rack, Sinatra) | Sim | Sim | Sim: **Preparar ambiente** instala o Ruby pelo winget; `bundle install` em `vendor/bundle` do projeto | Sim (`bin/rails server`, `rackup`, `ruby app.rb`) | Sim |
+| Deno | Sim | Sim | Sim: **Preparar ambiente** instala o Deno pelo winget | Sim (`deno task dev` ou `deno run main.ts`) | Sim |
 | Kotlin (Gradle: Ktor, Spring Boot, `application`) | Sim | Sim | Não; o Gradle baixa o compilador | Sim (`gradlew run` ou `bootRun`) | Sim |
-| Elixir (Phoenix, Mix) | Sim | Sim | Não; `mix deps.get`, com Hex e Rebar quando faltam | Sim (`mix phx.server` ou `mix run --no-halt`) | Sim |
-| Swift (Swift Package Manager, Vapor) | Sim | Sim | Não; no Windows, precisa do Visual Studio Build Tools com C++ | Sim (`swift run`, com o ambiente do Visual Studio montado pelo app) | Sim, quando o pacote é um servidor |
-| Scala (sbt, Play) | Sim | Sim | Não; o sbt baixa as dependências | Sim (`sbt --server run`, ou `sbt run` no sbt 1.x) | Sim |
+| Elixir (Phoenix, Mix) | Sim | Sim | Sim: **Preparar ambiente** instala o Erlang e o Elixir pelo winget; `mix deps.get`, com Hex e Rebar quando faltam | Sim (`mix phx.server` ou `mix run --no-halt`) | Sim |
+| Swift (Swift Package Manager, Vapor) | Sim | Sim | Sim: **Preparar ambiente** instala o Swift pelo winget; no Windows, precisa do Visual Studio Build Tools com C++ | Sim (`swift run`, com o ambiente do Visual Studio montado pelo app) | Sim, quando o pacote é um servidor |
+| Scala (sbt, Play) | Sim | Sim | Sim: **Preparar ambiente** instala o sbt pelo winget, e o sbt baixa as dependências | Sim (`sbt --server run`, ou `sbt run` no sbt 1.x) | Sim |
 | Clojure (`deps.edn`) | Sim | Sim | Sim: **Preparar ambiente** instala o Babashka pelo winget (e o Java 17+, se faltar) | Sim (`bb clojure -M:run`) | Sim |
 | Haskell (Stack) | Sim | Sim | Sim: **Preparar ambiente** instala o Stack pelo winget; **Instalar dependências** baixa o GHC e compila | Sim (`stack run`) | Sim, quando o programa é um servidor web |
 | Zig | Sim | Sim | Sim: **Preparar ambiente** instala o Zig pelo winget | Sim (`zig build run`) | Sim, quando o programa é um servidor web |
-| Perl, Lua, R, Julia | Sim | Sim | Não | Sim, pelo arquivo de entrada (`main.pl`, `main.lua`, `main.R`/`app.R`, `main.jl`… ou o único arquivo da linguagem na pasta); `app.R` com Shiny abre como site (porta 3838) | Sim, quando o programa é um servidor web |
+| Perl, Lua, R, Julia | Sim | Sim | Sim: **Preparar ambiente** instala a linguagem pelo winget (Perl: Strawberry Perl; sem ele, o app usa o Perl do Git for Windows) | Sim, pelo arquivo de entrada (`main.pl`, `main.lua`, `main.R`/`app.R`, `main.jl`… ou o único arquivo da linguagem na pasta); `app.R` com Shiny abre como site (porta 3838) | Sim, quando o programa é um servidor web |
+| COBOL, Fortran, Pascal, Assembly (NASM) | Sim | Sim | Sim: **Preparar ambiente** instala o GnuCOBOL, o gfortran e o NASM com o GCC pelo MSYS2 (`MSYS2.MSYS2` do winget e `pacman`), e o Free Pascal pelo winget | Sim, pelo arquivo de entrada (`main.cob`, `main.f90`, `main.pas`, `main.asm`… ou o único arquivo da linguagem na pasta): compila numa pasta fora do projeto e executa | Sim, quando o programa é um servidor web |
 | Haskell só com Cabal, Clojure com Leiningen | Sim | Sim | Não | Sim (`cabal run` com um executável no `.cabal`; `lein run` com `:main`) | Sim, quando o programa é um servidor web |
 | C/C++ com CMake ou Meson | Sim | Sim (CMake ou Meson; o compilador, não) | Sim: **Preparar ambiente** instala o CMake ou o Meson pelo winget | Sim, quando há um único executável: configura, compila e executa | Sim, quando o programa é um servidor web |
 | C/C++ sem CMake nem Meson e qualquer outra linguagem | Sim, as da lista | Sim, as da lista | Não | Com o comando definido por você | Sim, quando o programa é um servidor web |
@@ -550,16 +551,17 @@ Recognizing a project does not mean that its preparation, execution, and browser
 | Dart (`bin/main.dart`, `bin/server.dart`, `bin/<package>.dart`) | Yes | Yes | Initial implementation, not validated | Yes | Yes, when the program is a web server |
 | Flutter | Yes | Yes | No | Yes: web (`web-server`, port 4180) and Windows | Flutter web yes; the desktop app opens its own window |
 | .NET (C#, F#) | Yes | Yes | No | Yes (`dotnet run --project`) | Yes, on the `launchSettings.json` port |
-| Ruby (Rails, Rack, Sinatra) | Yes | Yes | No; `bundle install` into the project's `vendor/bundle` | Yes (`bin/rails server`, `rackup`, `ruby app.rb`) | Yes |
-| Deno | Yes | Yes | No | Yes (`deno task dev` or `deno run main.ts`) | Yes |
+| Ruby (Rails, Rack, Sinatra) | Yes | Yes | Yes: **Prepare environment** installs Ruby with winget; `bundle install` into the project's `vendor/bundle` | Yes (`bin/rails server`, `rackup`, `ruby app.rb`) | Yes |
+| Deno | Yes | Yes | Yes: **Prepare environment** installs Deno with winget | Yes (`deno task dev` or `deno run main.ts`) | Yes |
 | Kotlin (Gradle: Ktor, Spring Boot, `application`) | Yes | Yes | No; Gradle downloads the compiler | Yes (`gradlew run` or `bootRun`) | Yes |
-| Elixir (Phoenix, Mix) | Yes | Yes | No; `mix deps.get`, with Hex and Rebar when missing | Yes (`mix phx.server` or `mix run --no-halt`) | Yes |
-| Swift (Swift Package Manager, Vapor) | Yes | Yes | No; on Windows it needs Visual Studio Build Tools with C++ | Yes (`swift run`, with the Visual Studio environment set up by the app) | Yes, when the package is a server |
-| Scala (sbt, Play) | Yes | Yes | No; sbt downloads the dependencies | Yes (`sbt --server run`, or `sbt run` on sbt 1.x) | Yes |
+| Elixir (Phoenix, Mix) | Yes | Yes | Yes: **Prepare environment** installs Erlang and Elixir with winget; `mix deps.get`, with Hex and Rebar when missing | Yes (`mix phx.server` or `mix run --no-halt`) | Yes |
+| Swift (Swift Package Manager, Vapor) | Yes | Yes | Yes: **Prepare environment** installs Swift with winget; on Windows it needs Visual Studio Build Tools with C++ | Yes (`swift run`, with the Visual Studio environment set up by the app) | Yes, when the package is a server |
+| Scala (sbt, Play) | Yes | Yes | Yes: **Prepare environment** installs sbt with winget, and sbt downloads the dependencies | Yes (`sbt --server run`, or `sbt run` on sbt 1.x) | Yes |
 | Clojure (`deps.edn`) | Yes | Yes | Yes: **Prepare environment** installs Babashka with winget (and Java 17+, if missing) | Yes (`bb clojure -M:run`) | Yes |
 | Haskell (Stack) | Yes | Yes | Yes: **Prepare environment** installs Stack with winget; **Install dependencies** downloads GHC and builds | Yes (`stack run`) | Yes, when the program is a web server |
 | Zig | Yes | Yes | Yes: **Prepare environment** installs Zig with winget | Yes (`zig build run`) | Yes, when the program is a web server |
-| Perl, Lua, R, Julia | Yes | Yes | No | Yes, through the entry file (`main.pl`, `main.lua`, `main.R`/`app.R`, `main.jl`… or the only file of that language in the folder); a Shiny `app.R` opens as a site (port 3838) | Yes, when the program is a web server |
+| Perl, Lua, R, Julia | Yes | Yes | Yes: **Prepare environment** installs the language with winget (Perl: Strawberry Perl; without it, the app uses Git for Windows' Perl) | Yes, through the entry file (`main.pl`, `main.lua`, `main.R`/`app.R`, `main.jl`… or the only file of that language in the folder); a Shiny `app.R` opens as a site (port 3838) | Yes, when the program is a web server |
+| COBOL, Fortran, Pascal, Assembly (NASM) | Yes | Yes | Yes: **Prepare environment** installs GnuCOBOL, gfortran, and NASM with GCC through MSYS2 (winget's `MSYS2.MSYS2` and `pacman`), and Free Pascal with winget | Yes, through the entry file (`main.cob`, `main.f90`, `main.pas`, `main.asm`… or the only file of that language in the folder): builds in a folder outside the project and runs | Yes, when the program is a web server |
 | Cabal-only Haskell, Clojure with Leiningen | Yes | Yes | No | Yes (`cabal run` with one executable in the `.cabal`; `lein run` with `:main`) | Yes, when the program is a web server |
 | C/C++ with CMake or Meson | Yes | Yes (CMake or Meson; not the compiler) | Yes: **Preparar ambiente** installs CMake or Meson with winget | Yes, with a single executable: configures, builds, and runs | Yes, when the program is a web server |
 | C/C++ without CMake or Meson, and any other language | Yes, those listed | Yes, those listed | No | With the command you define | Yes, when the program is a web server |

@@ -52,7 +52,7 @@ fn run_steps(
         let _ = sender.send(BuildEvent::Line(format!("$ {}", step.command_line())));
         let program = find_executable(&step.program, path)
             .ok_or_else(|| format!("o programa '{}' não foi encontrado no PATH", step.program))?;
-        let mut command = Command::new(program);
+        let mut command = Command::new(&program);
         command
             .args(&step.args)
             .current_dir(plain_path(directory))
@@ -61,6 +61,11 @@ fn run_steps(
             .stderr(Stdio::piped());
         if let Some(path) = path {
             command.env("PATH", path);
+        }
+        if step.program == "cobc" {
+            command.envs(localcodepilot_platform::installations::cobol_environment(
+                &program,
+            ));
         }
         localcodepilot_platform::installations::configure_background_command(&mut command);
         let mut child = command.spawn().map_err(|error| error.to_string())?;
@@ -124,6 +129,13 @@ impl LocalCodePilot {
         let (thread_cancel, thread_current) = (cancel.clone(), current.clone());
         let repaint = ctx.clone();
         std::thread::spawn(move || {
+            // The compilers of one file (T086) write the program into the app's build folder
+            // and do not create it.
+            if let Some(folder) = Path::new(&process.program).parent()
+                && folder.is_absolute()
+            {
+                let _ = fs::create_dir_all(folder);
+            }
             let result = run_steps(
                 &process.prepare,
                 &process.working_directory,
