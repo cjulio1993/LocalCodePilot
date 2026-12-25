@@ -91,6 +91,9 @@ impl HttpAvailability {
     }
 }
 
+/// The card of a program that ended on its own with code 0 in this session.
+pub(super) const PROGRAM_FINISHED: &str = "O programa terminou com sucesso.";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum PrimaryAction {
     OpenSite(String),
@@ -297,6 +300,10 @@ pub(super) struct ProjectFacts<'a> {
     pub database_note: Option<&'a str>,
     /// The last run of the project's migrations failed (T027).
     pub migration_failed: bool,
+    /// Every process of the project ended on its own with code 0 in this session (a program
+    /// that runs and finishes, like a COBOL or Fortran "Olá, mundo"). A stop by the person
+    /// or a reopened app has no exit code, so no old result passes for the current one.
+    pub finished_ok: bool,
 }
 
 /// Why there is nothing to start: a language the app does not start yet is named, so the
@@ -809,6 +816,15 @@ fn decide(facts: &ProjectFacts<'_>) -> ProjectSummary {
             .databases
             .iter()
             .any(DatabaseStatus::app_creates_access);
+        // A program that ran and finished well: the result, and its output in the logs.
+        if facts.finished_ok {
+            return summary(
+                DiagnosticRule::Ready,
+                ProjectState::Stopped,
+                Some(PROGRAM_FINISHED.into()),
+                PrimaryAction::ViewLogs,
+            );
+        }
         return summary(
             DiagnosticRule::Ready,
             ProjectState::Stopped,
@@ -1213,7 +1229,9 @@ impl LocalCodePilot {
             .filter(|process| process_exposes_application_url(project, process))
             .find_map(|process| {
                 let running = self.managed.running.get(&process.id)?;
-                if running.finished {
+                // Not before the app knows the port is the project's: another program may
+                // answer on it (Windows shares a port between :: and 127.0.0.1).
+                if running.finished || !running.port_confirmed {
                     return None;
                 }
                 running
@@ -1328,6 +1346,16 @@ impl LocalCodePilot {
             database_failure: self.database.failures.get(&project.path),
             database_note: self.database.notes.get(&project.path).map(String::as_str),
             migration_failed: self.migrations.failed.contains(&project.path),
+            finished_ok: !processes.is_empty()
+                && processes.iter().all(|process| {
+                    matches!(
+                        process.state,
+                        ProcessState::Stopped | ProcessState::Completed
+                    )
+                })
+                && processes
+                    .iter()
+                    .any(|process| process.state == ProcessState::Completed),
         });
         // A cancelled migration confirmation is why a ready project did not start (T052, CA-3).
         if summary.rule == DiagnosticRule::Ready
@@ -2787,6 +2815,7 @@ mod tests {
             database_failure: None,
             database_note: None,
             migration_failed: false,
+            finished_ok: false,
         }
     }
 
@@ -2953,6 +2982,21 @@ mod tests {
                 "O banco respondeu, mas o banco de dados loja não foi encontrado. Confira a configuração de conexão."
             )
         );
+    }
+
+    #[test]
+    fn a_program_that_finished_well_says_so_with_its_logs() {
+        let environment = ready();
+        let mut finished = facts(&environment);
+        finished.finished_ok = true;
+        let summary = summarize_project(&finished);
+        assert_eq!(summary.state, ProjectState::Stopped);
+        assert_eq!(summary.reason.as_deref(), Some(PROGRAM_FINISHED));
+        assert_eq!(summary.primary, PrimaryAction::ViewLogs);
+        // Without the exit code of this session (a stop, a reopened app): ready to start.
+        let summary = summarize_project(&facts(&environment));
+        assert_eq!(summary.reason.as_deref(), Some("Pronto para iniciar."));
+        assert_eq!(summary.primary, PrimaryAction::Start);
     }
 
     #[test]

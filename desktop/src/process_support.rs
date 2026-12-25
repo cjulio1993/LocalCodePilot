@@ -647,6 +647,10 @@ pub(super) struct PortCheck {
     /// The confirmed listener when `listener` is the project, with its start time; otherwise
     /// the one the check started from.
     pub(super) verified: Option<VerifiedListener>,
+    /// The project and another program listen on the port at the same time (Windows lets a
+    /// server on `::` or 0.0.0.0 share it with one on 127.0.0.1): a sure conflict, with
+    /// nothing left to wait for.
+    pub(super) shared: bool,
 }
 
 /// Reads the port table and the process tree: slow enough (the whole process table is read)
@@ -693,6 +697,7 @@ pub(super) fn check_project_port(
         .iter()
         .copied()
         .find(|process_id| !belongs(process_id));
+    let shared = own_listener.is_some() && foreign_listener.is_some();
     let availability = match (own_listener, foreign_listener) {
         (Some(_), Some(process_id)) => PortAvailability::Occupied {
             owner: Some(PortOwner {
@@ -731,6 +736,7 @@ pub(super) fn check_project_port(
         port,
         listener,
         verified,
+        shared,
     }
 }
 
@@ -846,8 +852,10 @@ pub(super) fn start_wait_is_over(
     silent: Duration,
     compiles: bool,
     foreign_listener: bool,
+    shared_port: bool,
 ) -> bool {
-    if elapsed >= PROCESS_START_CEILING {
+    // The project already listens next to another program: waiting changes nothing.
+    if elapsed >= PROCESS_START_CEILING || shared_port {
         return true;
     }
     if foreign_listener {

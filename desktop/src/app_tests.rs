@@ -1259,17 +1259,25 @@ fn a_first_compilation_is_not_cut_short_by_the_start_wait() {
 
     let minute = Duration::from_secs(60);
     // A compiling command waits, silent, until the ceiling counted from Iniciar.
-    assert!(!start_wait_is_over(5 * minute, 5 * minute, true, false));
+    assert!(!start_wait_is_over(
+        5 * minute,
+        5 * minute,
+        true,
+        false,
+        false
+    ));
     assert!(start_wait_is_over(
         PROCESS_START_CEILING,
         PROCESS_START_CEILING,
         true,
+        false,
         false
     ));
     // Any other command fails after 30 s of silence, as before...
     assert!(start_wait_is_over(
         PROCESS_START_TIMEOUT,
         PROCESS_START_TIMEOUT,
+        false,
         false,
         false
     ));
@@ -1278,18 +1286,30 @@ fn a_first_compilation_is_not_cut_short_by_the_start_wait() {
         3 * minute,
         Duration::from_secs(2),
         false,
+        false,
         false
     ));
     assert!(start_wait_is_over(
         PROCESS_START_CEILING,
         Duration::from_secs(1),
         false,
+        false,
         false
     ));
-    // Another program on the reserved port is told after 30 s, compiling or not.
+    // Another program on the reserved port is told after 30 s, compiling or not...
     assert!(start_wait_is_over(
         PROCESS_START_TIMEOUT,
         Duration::ZERO,
+        true,
+        true,
+        false
+    ));
+    // ...and at once when the project already listens next to it (Windows shares the port
+    // between `::` and 127.0.0.1).
+    assert!(start_wait_is_over(
+        Duration::from_secs(2),
+        Duration::ZERO,
+        false,
         true,
         true
     ));
