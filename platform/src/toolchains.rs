@@ -63,6 +63,10 @@ static R_PROBLEM: OnceLock<String> = OnceLock::new();
 /// Applies the extra environment of `program` to `command`, whose PATH is `path` (or the
 /// app's own when `None`): the variables, and the toolchain folders before that PATH.
 pub fn apply(command: &mut Command, program: &str, path: Option<&OsStr>) {
+    // MSYS2 tools that look for their files under a POSIX path (T087: the OCaml toplevel).
+    if let Some(found) = crate::installations::find_executable(program, path) {
+        command.envs(crate::installations::tool_environment(&found));
+    }
     let Some(toolchain) = environment_for(program) else {
         return;
     };

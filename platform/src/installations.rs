@@ -174,6 +174,77 @@ pub const LANGUAGE_PACKAGES: &[LanguagePackage] = &[
         brings: &["gcc"],
         verify: ("nasm", &["-v"]),
     },
+    // T087. Racket is left out while its winget package does not match its installer's hash
+    // (2026-12-25): the app starts Racket projects and says to install the language.
+    LanguagePackage {
+        language: "Common Lisp",
+        programs: &["sbcl"],
+        packages: &[("SBCL.SBCL", "SBCL")],
+        pacman: None,
+        brings: &[],
+        verify: ("sbcl", &["--version"]),
+    },
+    LanguagePackage {
+        language: "D",
+        programs: &["dmd"],
+        packages: &[("Dlang.DMD", "DMD")],
+        pacman: None,
+        brings: &[],
+        verify: ("dmd", &["--version"]),
+    },
+    LanguagePackage {
+        language: "Nim",
+        programs: &["nim"],
+        packages: &[(MSYS2_PACKAGE_ID, "MSYS2")],
+        pacman: Some((
+            "Nim e GCC",
+            &["mingw-w64-ucrt-x86_64-nim", "mingw-w64-ucrt-x86_64-gcc"],
+        )),
+        brings: &["gcc"],
+        verify: ("nim", &["--version"]),
+    },
+    LanguagePackage {
+        language: "OCaml",
+        programs: &["ocaml"],
+        packages: &[(MSYS2_PACKAGE_ID, "MSYS2")],
+        pacman: Some(("OCaml", &["mingw-w64-ucrt-x86_64-ocaml"])),
+        brings: &[],
+        verify: ("ocaml", &["-version"]),
+    },
+    LanguagePackage {
+        language: "Ada",
+        programs: &["gnatmake"],
+        packages: &[(MSYS2_PACKAGE_ID, "MSYS2")],
+        pacman: Some(("GNAT", &["mingw-w64-ucrt-x86_64-gcc-ada"])),
+        brings: &[],
+        verify: ("gnatmake", &["--version"]),
+    },
+    LanguagePackage {
+        language: "Erlang",
+        programs: &["escript", "erl"],
+        packages: &[("Erlang.ErlangOTP", "Erlang/OTP")],
+        pacman: None,
+        brings: &[],
+        verify: (
+            "erl",
+            &[
+                "-noshell",
+                "-eval",
+                "io:format(\"~s~n\", [erlang:system_info(otp_release)]), halt().",
+            ],
+        ),
+    },
+    LanguagePackage {
+        language: "Groovy",
+        programs: &["groovy"],
+        packages: &[
+            ("Microsoft.OpenJDK.21", "Java 21"),
+            ("Apache.Groovy.5", "Groovy"),
+        ],
+        pacman: None,
+        brings: &[],
+        verify: ("groovy", &["--version"]),
+    },
 ];
 
 const MSYS2_PACKAGE_ID: &str = "MSYS2.MSYS2";
@@ -182,26 +253,38 @@ const MSYS2_PACKAGE_ID: &str = "MSYS2.MSYS2";
 /// before pacman runs.
 pub const MSYS2_BASH: &str = r"C:\msys64\usr\bin\bash.exe";
 
-/// What GnuCOBOL needs to compile outside the MSYS2 shell (T086): built for MSYS2, `cobc`
-/// looks for its configuration under a POSIX path such as `/ucrt64/share`, and calls the
-/// first `gcc` in `PATH`, which may be another MinGW without `libcob.h`. The folders and
-/// the GCC next to the program found are given instead, unless the user set them.
-pub fn cobol_environment(cobc: &Path) -> Vec<(&'static str, PathBuf)> {
-    let Some(root) = cobc.parent().and_then(Path::parent) else {
+/// What MSYS2 tools need outside the MSYS2 shell (T086, T087), from the folders next to the
+/// program found, unless the user set them. Built for MSYS2, they look for their files under a
+/// POSIX path such as `/ucrt64/lib`: GnuCOBOL its configuration and copybooks (and it calls
+/// the first `gcc` in `PATH`, which may be another MinGW without `libcob.h`), the OCaml
+/// toplevel its standard library ("Unbound module Stdlib").
+pub fn tool_environment(program: &Path) -> Vec<(&'static str, PathBuf)> {
+    let Some(root) = program.parent().and_then(Path::parent) else {
         return Vec::new();
     };
-    let share = root.join("share").join("gnucobol");
-    let gcc = root
-        .join("bin")
-        .join(if cfg!(windows) { "gcc.exe" } else { "gcc" });
-    [
-        ("COB_CONFIG_DIR", share.join("config")),
-        ("COB_COPY_DIR", share.join("copy")),
-        ("COB_CC", gcc),
-    ]
-    .into_iter()
-    .filter(|(name, path)| env::var_os(name).is_none() && path.exists())
-    .collect()
+    let stem = program
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    let candidates = match stem.as_str() {
+        "cobc" => {
+            let share = root.join("share").join("gnucobol");
+            let gcc = root
+                .join("bin")
+                .join(if cfg!(windows) { "gcc.exe" } else { "gcc" });
+            vec![
+                ("COB_CONFIG_DIR", share.join("config")),
+                ("COB_COPY_DIR", share.join("copy")),
+                ("COB_CC", gcc),
+            ]
+        }
+        "ocaml" | "ocamlc" | "ocamlopt" => vec![("OCAMLLIB", root.join("lib").join("ocaml"))],
+        _ => Vec::new(),
+    };
+    candidates
+        .into_iter()
+        .filter(|(name, path)| env::var_os(name).is_none() && path.exists())
+        .collect()
 }
 
 /// Installs MSYS2 packages with pacman (T086). `--needed` keeps what is already there.
@@ -734,6 +817,11 @@ pub fn refreshed_environment_path() -> Result<OsString, String> {
             "[Console]::OutputEncoding=[Text.Encoding]::UTF8;",
             "$machine=[Environment]::GetEnvironmentVariable('Path','Machine');",
             "$user=[Environment]::GetEnvironmentVariable('Path','User');",
+            // Variables an installer just created (GROOVY_HOME for %GROOVY_HOME%\bin) are not in
+            // this process yet: without them the PATH keeps the literal reference (T087).
+            "foreach($scope in 'Machine','User'){$vars=[Environment]::GetEnvironmentVariables($scope);",
+            "foreach($name in $vars.Keys){if($name -ne 'Path' -and -not [Environment]::GetEnvironmentVariable($name,'Process')){",
+            "[Environment]::SetEnvironmentVariable($name,$vars[$name],'Process')}}};",
             "[Environment]::ExpandEnvironmentVariables(($machine,$user -join ';'))"
         );
         let mut command = Command::new("powershell.exe");

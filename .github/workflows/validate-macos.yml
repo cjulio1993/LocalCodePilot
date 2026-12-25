@@ -55,7 +55,7 @@ jobs:
           lipo target/macos-universal/localcodepilot-desktop -verify_arch x86_64 arm64
 
       - name: Package and verify DMG
-        run: bash scripts/package-macos.sh "1.0.0-rc.2-validation" target/macos-universal/localcodepilot-desktop
+        run: bash scripts/package-macos.sh "1.0.0-rc.3-validation" target/macos-universal/localcodepilot-desktop
 
       - name: Mount DMG and verify installed app
         run: |
