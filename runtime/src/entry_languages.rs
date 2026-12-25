@@ -664,17 +664,24 @@ mod tests {
         ] {
             let folder = Folder::new(&format!("t086-{compiler}"));
             folder.file(file, "");
+            let project = folder.project(&[runtime]);
             let mut processes = Vec::new();
-            detect_entry_process(&folder.project(&[runtime]), &mut processes);
+            detect_entry_process(&project, &mut processes);
             let [process] = processes.as_slice() else {
                 panic!("{runtime}: {processes:?}");
             };
             assert_eq!(process.prepare[0].program, compiler);
             assert!(process.prepare[0].args.contains(&file.to_owned()));
             // The program goes to the app's build folder, never into the project.
-            let build = crate::build_languages::build_folder(&folder.0).unwrap();
-            assert!(Path::new(&process.program).starts_with(&build));
-            assert!(!Path::new(&process.program).starts_with(&folder.0));
+            // The same path the app uses (a temporary folder has two names on the runners).
+            let build = crate::build_languages::build_folder(&project.path).unwrap();
+            assert!(
+                Path::new(&process.program).starts_with(&build),
+                "{runtime}: {} fora de {}",
+                process.program,
+                build.display()
+            );
+            assert!(!Path::new(&process.program).starts_with(&project.path));
         }
         // Assembly is assembled, then linked by GCC.
         let folder = Folder::new("t086-link");
