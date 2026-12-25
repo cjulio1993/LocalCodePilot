@@ -102,7 +102,7 @@ const SECTIONS: &[HelpSection] = &[
             ),
             Block::Item(
                 "Parado",
-                "nada está em execução para esse projeto. Se faltarem dependências que o LocalCodePilot sabe preparar, use Iniciar: confira o que será instalado e confirme. O projeto inicia depois do preparo. Se faltar a linguagem, use Preparar ambiente quando o cartão oferecer; se ele disser que o LocalCodePilot ainda não instala a linguagem (por exemplo, \"O LocalCodePilot ainda não instala Ruby. Instale Ruby e use Atualizar.\") ou só o programa que falta (\"Instale: cargo\"), instale e use Atualizar. Quando estiver pronto, o motivo diz \"Pronto para iniciar.\" e a ação é Iniciar. Um programa que roda e termina sozinho mostra \"O programa terminou com sucesso.\", e Ver logs mostra a saída.",
+                "nada está em execução para esse projeto. Se faltarem dependências que o LocalCodePilot sabe preparar, use Iniciar: confira o que será instalado e confirme. O projeto inicia depois do preparo. Se faltar a linguagem, use Preparar ambiente quando o cartão oferecer; se ele disser que o LocalCodePilot ainda não instala a linguagem (por exemplo, \"O LocalCodePilot ainda não instala Kotlin. Instale Kotlin e use Atualizar.\") ou só o programa que falta (\"Instale: cargo\"), instale e use Atualizar. Quando estiver pronto, o motivo diz \"Pronto para iniciar.\" e a ação é Iniciar. Um programa que roda e termina sozinho mostra \"O programa terminou com sucesso.\", e Ver logs mostra a saída.",
             ),
             Block::Item(
                 "Iniciando",

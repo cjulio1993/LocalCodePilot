@@ -6,6 +6,10 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ## [Não publicado]
 
+### Adicionado
+
+- No Windows, **Preparar ambiente** instala mais nove linguagens pelo `winget` quando o projeto precisa delas e elas não estão no computador: Ruby, Julia, Perl (Strawberry Perl), R, Lua, Deno, Elixir (com o Erlang), Swift e Scala (com o sbt). O card diz "Instale Julia" e oferece **Preparar ambiente**; a janela mostra cada etapa e a origem do pacote. A instalação de cada uma é conferida numa máquina Windows limpa da CI. Nos outros sistemas, o card continua dizendo que o app ainda não instala a linguagem.
+
 ### Alterado
 
 - Um programa que roda e termina sozinho com sucesso (código 0), como um script ou um programa de linha de comando, deixa o card em **Parado** com "O programa terminou com sucesso." e **Ver logs**, para ver a saída. Antes, o card voltava a "Pronto para iniciar." e parecia que nada tinha acontecido. Ao reabrir o app, o resultado antigo não aparece.
