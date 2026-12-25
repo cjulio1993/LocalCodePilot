@@ -516,7 +516,7 @@ pub fn build_folder(project: &Path) -> Option<PathBuf> {
     Some(root.join(format!("{name}-{hash}")))
 }
 
-fn executable_name(name: &str) -> String {
+pub(crate) fn executable_name(name: &str) -> String {
     if cfg!(windows) {
         format!("{name}.exe")
     } else {

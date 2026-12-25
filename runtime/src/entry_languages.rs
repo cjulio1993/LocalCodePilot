@@ -1,13 +1,21 @@
 //! Languages a project starts by running one file or one standard command (T028.01): Perl,
 //! Lua, R (Shiny apps as sites), Julia, Haskell with only Cabal and Clojure with Leiningen.
 //! Only an unequivocal entry is used; with several candidates the app asks for the command
-//! and says why, and with none it says that nothing to start was found.
+//! and says why, and with none it says that nothing to start was found. COBOL, Fortran,
+//! Pascal and Assembly compile that one file in the app's build folder and run it (T086).
 
 use super::push_process;
 use localcodepilot_core::{
-    ports::Port, processes::ProjectProcess, projects::Project, runtimes::RuntimeKind,
+    paths::plain_path,
+    ports::Port,
+    processes::{PrepareStep, ProjectProcess},
+    projects::Project,
+    runtimes::RuntimeKind,
 };
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 /// Port of a Shiny app started by the app (Shiny's own default is random).
 const SHINY_PORT: u16 = 3838;
@@ -297,6 +305,105 @@ fn julia_entry(folder: &Path) -> Entry {
     entry_file(folder, &["jl"], &["main.jl", "app.jl", "run.jl"])
 }
 
+fn cobol_entry(folder: &Path) -> Entry {
+    entry_file(folder, &["cob", "cbl", "cobol"], &["main.cob", "main.cbl"])
+}
+
+fn fortran_entry(folder: &Path) -> Entry {
+    entry_file(
+        folder,
+        &["f90", "f95", "f03", "f08", "f", "for"],
+        &["main.f90"],
+    )
+}
+
+fn pascal_entry(folder: &Path) -> Entry {
+    // Units sit next to the program: `main.pas` settles which file is the program.
+    entry_file(folder, &["pas", "pp", "lpr"], &["main.pas"])
+}
+
+fn assembly_entry(folder: &Path) -> Entry {
+    entry_file(folder, &["asm", "nasm"], &["main.asm"])
+}
+
+fn step(program: &str, args: Vec<String>) -> PrepareStep {
+    PrepareStep {
+        program: program.into(),
+        args,
+        skip_if_exists: None,
+    }
+}
+
+/// The process name, the compile steps and the program they produce for a language that
+/// compiles one file (T086). Everything the compiler writes goes to `build`, outside the
+/// project.
+pub fn compiled_entry(
+    runtime: RuntimeKind,
+    entry: &str,
+    build: &Path,
+) -> Option<(&'static str, Vec<PrepareStep>, PathBuf)> {
+    let stem = Path::new(entry)
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "main".into());
+    let program = build.join(crate::build_languages::executable_name(&stem));
+    let output = plain_path(&program).to_string_lossy().into_owned();
+    let folder = plain_path(build).to_string_lossy().into_owned();
+    let entry = entry.to_owned();
+    Some(match runtime {
+        RuntimeKind::Cobol => (
+            "Compilar e executar (COBOL)",
+            vec![step("cobc", vec!["-x".into(), "-o".into(), output, entry])],
+            program,
+        ),
+        RuntimeKind::Fortran => (
+            "Compilar e executar (Fortran)",
+            vec![step(
+                "gfortran",
+                vec![entry, "-J".into(), folder, "-o".into(), output],
+            )],
+            program,
+        ),
+        RuntimeKind::Pascal => (
+            "Compilar e executar (Pascal)",
+            vec![step(
+                "fpc",
+                vec![format!("-FE{folder}"), format!("-FU{folder}"), entry],
+            )],
+            program,
+        ),
+        RuntimeKind::Assembly => {
+            let (format, object) = if cfg!(windows) {
+                ("win64", format!("{stem}.obj"))
+            } else if cfg!(target_os = "macos") {
+                ("macho64", format!("{stem}.o"))
+            } else {
+                ("elf64", format!("{stem}.o"))
+            };
+            let object = plain_path(&build.join(object))
+                .to_string_lossy()
+                .into_owned();
+            let mut link = vec![object.clone(), "-o".into(), output];
+            // A program that calls the C library without `wrt ..plt` links only without PIE.
+            if cfg!(target_os = "linux") {
+                link.push("-no-pie".into());
+            }
+            (
+                "Montar e executar (Assembly)",
+                vec![
+                    step(
+                        "nasm",
+                        vec!["-f".into(), format.into(), entry, "-o".into(), object],
+                    ),
+                    step("gcc", link),
+                ],
+                program,
+            )
+        }
+        _ => return None,
+    })
+}
+
 /// The entry of each language this module starts, for the languages the project has.
 fn entries(project: &Project) -> Vec<(RuntimeKind, Entry)> {
     let folder = &project.path;
@@ -309,6 +416,10 @@ fn entries(project: &Project) -> Vec<(RuntimeKind, Entry)> {
                 RuntimeKind::Lua => lua_entry(folder),
                 RuntimeKind::R => r_entry(folder),
                 RuntimeKind::Julia => julia_entry(folder),
+                RuntimeKind::Cobol => cobol_entry(folder),
+                RuntimeKind::Fortran => fortran_entry(folder),
+                RuntimeKind::Pascal => pascal_entry(folder),
+                RuntimeKind::Assembly => assembly_entry(folder),
                 RuntimeKind::Haskell => cabal_entry(folder),
                 RuntimeKind::Clojure => leiningen_entry(folder),
                 RuntimeKind::Cpp => cpp_entry(folder),
@@ -425,6 +536,28 @@ pub(super) fn detect_entry_process(project: &Project, processes: &mut Vec<Projec
                     );
                 }
             }
+            RuntimeKind::Cobol
+            | RuntimeKind::Fortran
+            | RuntimeKind::Pascal
+            | RuntimeKind::Assembly => {
+                let Some(build) = crate::build_languages::build_folder(folder) else {
+                    continue;
+                };
+                let Some((name, steps, program)) = compiled_entry(runtime, &entry, &build) else {
+                    continue;
+                };
+                push_process(
+                    processes,
+                    project,
+                    folder,
+                    name,
+                    &program.to_string_lossy(),
+                    &[],
+                );
+                if let Some(process) = processes.last_mut() {
+                    process.prepare = steps;
+                }
+            }
             RuntimeKind::Haskell => {
                 push_process(
                     processes,
@@ -519,6 +652,51 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn one_file_of_cobol_fortran_pascal_or_assembly_compiles_in_the_build_folder_and_runs() {
+        for (file, runtime, compiler) in [
+            ("main.cob", RuntimeKind::Cobol, "cobc"),
+            ("main.f90", RuntimeKind::Fortran, "gfortran"),
+            ("main.pas", RuntimeKind::Pascal, "fpc"),
+            ("main.asm", RuntimeKind::Assembly, "nasm"),
+        ] {
+            let folder = Folder::new(&format!("t086-{compiler}"));
+            folder.file(file, "");
+            let project = folder.project(&[runtime]);
+            let mut processes = Vec::new();
+            detect_entry_process(&project, &mut processes);
+            let [process] = processes.as_slice() else {
+                panic!("{runtime}: {processes:?}");
+            };
+            assert_eq!(process.prepare[0].program, compiler);
+            assert!(process.prepare[0].args.contains(&file.to_owned()));
+            // The program goes to the app's build folder, never into the project.
+            // The same path the app uses (a temporary folder has two names on the runners).
+            let build = crate::build_languages::build_folder(&project.path).unwrap();
+            assert!(
+                Path::new(&process.program).starts_with(&build),
+                "{runtime}: {} fora de {}",
+                process.program,
+                build.display()
+            );
+            assert!(!Path::new(&process.program).starts_with(&project.path));
+        }
+        // Assembly is assembled, then linked by GCC.
+        let folder = Folder::new("t086-link");
+        folder.file("main.asm", "");
+        let mut processes = Vec::new();
+        detect_entry_process(&folder.project(&[RuntimeKind::Assembly]), &mut processes);
+        assert_eq!(processes[0].prepare[1].program, "gcc");
+        // Two programs and no main.cob: the app asks instead of picking one.
+        let two = Folder::new("t086-two");
+        two.file("a.cob", "").file("b.cob", "");
+        assert!(has_ambiguous_entry(&two.project(&[RuntimeKind::Cobol])));
+        // Pascal units next to main.pas do not make it ambiguous.
+        let units = Folder::new("t086-units");
+        units.file("main.pas", "").file("util.pas", "");
+        assert!(!has_ambiguous_entry(&units.project(&[RuntimeKind::Pascal])));
     }
 
     fn commands(project: &Project) -> Vec<String> {

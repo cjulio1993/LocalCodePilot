@@ -356,6 +356,52 @@ pub const LANGUAGES: &[Language] = &[
         install_dirs: &[],
         starts: true,
     },
+    // The four below compile one entry file in the app's build folder and run it (T086). On
+    // Windows, GnuCOBOL, gfortran, NASM and the GCC that links come from MSYS2.
+    Language {
+        kind: RuntimeKind::Cobol,
+        name: "COBOL",
+        manifests: &[],
+        manifest_extensions: &[],
+        source_extensions: &["cob", "cbl", "cobol"],
+        programs: &[program("cobc", &["--version"])],
+        images: &[],
+        install_dirs: &[InstallDir::Absolute("C:/msys64/ucrt64/bin")],
+        starts: true,
+    },
+    Language {
+        kind: RuntimeKind::Fortran,
+        name: "Fortran",
+        manifests: &[],
+        manifest_extensions: &[],
+        source_extensions: &["f90", "f95", "f03", "f08", "f", "for"],
+        programs: &[program("gfortran", &["--version"])],
+        images: &[],
+        install_dirs: &[InstallDir::Absolute("C:/msys64/ucrt64/bin")],
+        starts: true,
+    },
+    Language {
+        kind: RuntimeKind::Pascal,
+        name: "Pascal",
+        manifests: &[],
+        manifest_extensions: &[],
+        source_extensions: &["pas", "pp", "lpr"],
+        programs: &[program("fpc", &["-iV"])],
+        images: &[],
+        install_dirs: &[InstallDir::Absolute("C:/FPC/*/bin/i386-win32")],
+        starts: true,
+    },
+    Language {
+        kind: RuntimeKind::Assembly,
+        name: "Assembly",
+        manifests: &[],
+        manifest_extensions: &[],
+        source_extensions: &["asm", "nasm"],
+        programs: &[program("nasm", &["-v"])],
+        images: &[],
+        install_dirs: &[InstallDir::Absolute("C:/msys64/ucrt64/bin")],
+        starts: true,
+    },
 ];
 
 pub fn language(kind: RuntimeKind) -> &'static Language {
@@ -384,6 +430,11 @@ pub const ENTRY_FILES: &[(&str, RuntimeKind)] = &[
     ("main.jl", RuntimeKind::Julia),
     ("app.jl", RuntimeKind::Julia),
     ("run.jl", RuntimeKind::Julia),
+    ("main.cob", RuntimeKind::Cobol),
+    ("main.cbl", RuntimeKind::Cobol),
+    ("main.f90", RuntimeKind::Fortran),
+    ("main.pas", RuntimeKind::Pascal),
+    ("main.asm", RuntimeKind::Assembly),
 ];
 
 /// The language whose conventional entry file this is, if any.

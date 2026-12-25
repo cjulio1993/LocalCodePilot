@@ -36,13 +36,20 @@ pub const BUILD_TOOL_PACKAGES: [(&str, &str, &str); 2] = [
 ];
 
 /// A language the app starts and installs from winget when its program is missing: the
-/// programs that call for it, the packages in installation order (Erlang before Elixir) and
-/// the program and arguments that confirm it works.
+/// programs that call for it, the packages in installation order (Erlang before Elixir), the
+/// MSYS2 packages pacman adds after them (T086) and the program and arguments that confirm
+/// it works.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LanguagePackage {
     pub language: &'static str,
     pub programs: &'static [&'static str],
     pub packages: &'static [(&'static str, &'static str)],
+    /// What pacman installs in MSYS2 after the winget packages: a name to show and the
+    /// packages.
+    pub pacman: Option<(&'static str, &'static [&'static str])>,
+    /// Other programs the installation brings and validates, such as the GCC that links
+    /// Assembly.
+    pub brings: &'static [&'static str],
     pub verify: (&'static str, &'static [&'static str]),
 }
 
@@ -53,36 +60,48 @@ pub const LANGUAGE_PACKAGES: &[LanguagePackage] = &[
         language: "Ruby",
         programs: &["ruby", "bundle", "rackup"],
         packages: &[("RubyInstallerTeam.RubyWithDevKit.3.4", "Ruby")],
+        pacman: None,
+        brings: &[],
         verify: ("ruby", &["--version"]),
     },
     LanguagePackage {
         language: "Julia",
         programs: &["julia"],
         packages: &[("Julialang.Julia", "Julia")],
+        pacman: None,
+        brings: &[],
         verify: ("julia", &["--version"]),
     },
     LanguagePackage {
         language: "Perl",
         programs: &["perl"],
         packages: &[("StrawberryPerl.StrawberryPerl", "Strawberry Perl")],
+        pacman: None,
+        brings: &[],
         verify: ("perl", &["-v"]),
     },
     LanguagePackage {
         language: "R",
         programs: &["Rscript", "R"],
         packages: &[("RProject.R", "R")],
+        pacman: None,
+        brings: &[],
         verify: ("Rscript", &["--version"]),
     },
     LanguagePackage {
         language: "Lua",
         programs: &["lua"],
         packages: &[("DEVCOM.Lua", "Lua")],
+        pacman: None,
+        brings: &[],
         verify: ("lua", &["-v"]),
     },
     LanguagePackage {
         language: "Deno",
         programs: &["deno"],
         packages: &[("DenoLand.Deno", "Deno")],
+        pacman: None,
+        brings: &[],
         verify: ("deno", &["--version"]),
     },
     LanguagePackage {
@@ -92,21 +111,119 @@ pub const LANGUAGE_PACKAGES: &[LanguagePackage] = &[
             ("Erlang.ErlangOTP", "Erlang/OTP"),
             ("Elixir.Elixir", "Elixir"),
         ],
+        pacman: None,
+        brings: &[],
         verify: ("elixir", &["-e", "IO.puts(System.version())"]),
     },
     LanguagePackage {
         language: "Swift",
         programs: &["swift"],
         packages: &[("Swift.Toolchain", "Swift")],
+        pacman: None,
+        brings: &[],
         verify: ("swift", &["--version"]),
     },
     LanguagePackage {
         language: "Scala",
         programs: &["sbt"],
         packages: &[("sbt.sbt", "sbt")],
+        pacman: None,
+        brings: &[],
         verify: ("sbt", &["--script-version"]),
     },
+    // Compiled from one file (T086). GnuCOBOL, gfortran and NASM have no winget package of
+    // their own: they come from MSYS2's UCRT64 environment, with the GCC they call.
+    LanguagePackage {
+        language: "COBOL",
+        programs: &["cobc"],
+        packages: &[(MSYS2_PACKAGE_ID, "MSYS2")],
+        pacman: Some((
+            "GnuCOBOL",
+            &[
+                "mingw-w64-ucrt-x86_64-gnucobol",
+                "mingw-w64-ucrt-x86_64-gcc",
+            ],
+        )),
+        brings: &[],
+        verify: ("cobc", &["--version"]),
+    },
+    LanguagePackage {
+        language: "Fortran",
+        programs: &["gfortran"],
+        packages: &[(MSYS2_PACKAGE_ID, "MSYS2")],
+        pacman: Some(("gfortran", &["mingw-w64-ucrt-x86_64-gcc-fortran"])),
+        brings: &[],
+        verify: ("gfortran", &["--version"]),
+    },
+    LanguagePackage {
+        language: "Pascal",
+        programs: &["fpc"],
+        packages: &[("FreePascal.FreePascalCompiler", "Free Pascal")],
+        pacman: None,
+        brings: &[],
+        verify: ("fpc", &["-iV"]),
+    },
+    LanguagePackage {
+        language: "Assembly",
+        programs: &["nasm"],
+        packages: &[(MSYS2_PACKAGE_ID, "MSYS2")],
+        pacman: Some((
+            "NASM e GCC",
+            &["mingw-w64-ucrt-x86_64-nasm", "mingw-w64-ucrt-x86_64-gcc"],
+        )),
+        brings: &["gcc"],
+        verify: ("nasm", &["-v"]),
+    },
 ];
+
+const MSYS2_PACKAGE_ID: &str = "MSYS2.MSYS2";
+
+/// MSYS2's shell where winget installs it. A login shell sets MSYS2 up on its first run
+/// before pacman runs.
+pub const MSYS2_BASH: &str = r"C:\msys64\usr\bin\bash.exe";
+
+/// What GnuCOBOL needs to compile outside the MSYS2 shell (T086): built for MSYS2, `cobc`
+/// looks for its configuration under a POSIX path such as `/ucrt64/share`, and calls the
+/// first `gcc` in `PATH`, which may be another MinGW without `libcob.h`. The folders and
+/// the GCC next to the program found are given instead, unless the user set them.
+pub fn cobol_environment(cobc: &Path) -> Vec<(&'static str, PathBuf)> {
+    let Some(root) = cobc.parent().and_then(Path::parent) else {
+        return Vec::new();
+    };
+    let share = root.join("share").join("gnucobol");
+    let gcc = root
+        .join("bin")
+        .join(if cfg!(windows) { "gcc.exe" } else { "gcc" });
+    [
+        ("COB_CONFIG_DIR", share.join("config")),
+        ("COB_COPY_DIR", share.join("copy")),
+        ("COB_CC", gcc),
+    ]
+    .into_iter()
+    .filter(|(name, path)| env::var_os(name).is_none() && path.exists())
+    .collect()
+}
+
+/// Installs MSYS2 packages with pacman (T086). `--needed` keeps what is already there.
+pub fn pacman_step(name: &str, packages: &[&str], working_directory: &Path) -> InstallationStep {
+    InstallationStep {
+        label: format!("Instalar {name}"),
+        detail: format!("Pacotes do MSYS2: {}", packages.join(", ")),
+        source: Some("MSYS2 · pacman".into()),
+        requires_elevation: false,
+        kind: InstallationStepKind::Command {
+            program: MSYS2_BASH.into(),
+            args: vec![
+                "-lc".into(),
+                format!(
+                    "pacman -S --noconfirm --needed --refresh {}",
+                    packages.join(" ")
+                ),
+            ],
+            working_directory: working_directory.to_path_buf(),
+        },
+    }
+}
 
 /// The language package a missing program calls for, if the app installs it.
 pub fn language_package_for(program: &str) -> Option<&'static LanguagePackage> {
@@ -228,7 +345,7 @@ impl WindowsWingetProvider {
         package: &LanguagePackage,
         working_directory: &Path,
     ) -> Result<Vec<InstallationStep>, String> {
-        package
+        let mut steps = package
             .packages
             .iter()
             .map(|(package_id, display_name)| {
@@ -240,7 +357,11 @@ impl WindowsWingetProvider {
                     |_, _| Some(true),
                 )
             })
-            .collect()
+            .collect::<Result<Vec<_>, _>>()?;
+        if let Some((name, packages)) = package.pacman {
+            steps.push(pacman_step(name, packages, working_directory));
+        }
+        Ok(steps)
     }
 
     /// The latest CMake or Meson from winget, for a C/C++ project that compiles before it

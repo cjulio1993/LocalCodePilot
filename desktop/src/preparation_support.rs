@@ -559,6 +559,20 @@ pub(super) fn resolve_environment_plan_with_tools_directory(
                 version_constraint: None,
             },
         });
+        // The GCC that links Assembly comes with it and must answer too (T086).
+        for program in package.brings {
+            steps.push(InstallationStep {
+                label: format!("Validar {program}"),
+                detail: format!("Confirmar que {program} responde"),
+                source: None,
+                requires_elevation: false,
+                kind: InstallationStepKind::VerifyCommand {
+                    program: (*program).into(),
+                    args: vec!["--version".into()],
+                    version_constraint: None,
+                },
+            });
+        }
     }
 
     if environment
