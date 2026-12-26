@@ -52,7 +52,7 @@ mod project_groups_ui;
 mod project_ui;
 use process_state::{
     HttpHealthCheckResult, HttpHealthStatus, ManagedProcesses, PortConflict,
-    PortTerminationRequest, ProcessFailure, RunningProcess,
+    PortTerminationRequest, ProcessFailure, RunningProcess, failure_sentence,
 };
 #[path = "recovery_ui.rs"]
 mod recovery_ui;

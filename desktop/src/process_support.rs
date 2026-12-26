@@ -8,6 +8,13 @@ use super::*;
 /// it, trying again only repeats a port already in use (#234).
 pub(super) const PORT_IN_USE_FIXED: &str = "A porta está em uso. O LocalCodePilot não consegue trocar a porta deste comando. Pare o programa que ocupa a porta ou altere a porta usada pelo projeto, por exemplo na variável PORT, se ele a utilizar, ou no comando de início. Depois, tente de novo.";
 
+/// The suggestion when the port is held by a project the app started (T092).
+pub(super) fn port_held_suggestion(project: &str) -> String {
+    format!(
+        "Pare o projeto {project} ou altere a porta usada por este projeto, por exemplo na variável PORT, se ele a utilizar, ou no comando de início. Depois, tente de novo."
+    )
+}
+
 /// Windows cannot start a program inside a folder whose path passes its old limit unless
 /// long paths are enabled: `CreateProcess` fails with error 267 ("O nome do diretório é
 /// inválido") or 206 (name too long), and so does a terminal.

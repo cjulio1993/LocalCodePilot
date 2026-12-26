@@ -247,6 +247,17 @@ pub(super) fn port_held_sentence(port: Port, project: &str) -> String {
     )
 }
 
+/// The sentence under a process row: names the project that holds the port when the app
+/// started it, like the card, instead of "Outro programa" (T092).
+pub(super) fn failure_sentence(failure: &ProcessFailure, holder: Option<&str>) -> String {
+    match (failure, holder) {
+        (ProcessFailure::PortTaken { port, .. }, Some(project)) => {
+            port_held_sentence(*port, project)
+        }
+        _ => failure.sentence(),
+    }
+}
+
 impl ProcessFailure {
     /// One sentence for the card: no PID, command or path.
     pub(super) fn sentence(&self) -> String {
@@ -382,5 +393,20 @@ mod tests {
         assert!(!managed.project_is_running(Path::new("loja-c")));
         assert!(!managed.project_is_running(Path::new("loja-d")));
         assert!(!managed.project_is_running(Path::new("outro")));
+    }
+    #[test]
+    fn the_process_row_names_the_project_that_holds_the_port() {
+        // T092: the row under O que roda said "Outro programa" while the card named the project.
+        let port = Port::new(3000).unwrap();
+        let taken = ProcessFailure::PortTaken { port, owner: None };
+        assert_eq!(
+            failure_sentence(&taken, Some("loja")),
+            "O projeto loja já está usando a porta 3000. Este projeto não iniciou."
+        );
+        assert_eq!(failure_sentence(&taken, None), taken.sentence());
+        assert_eq!(
+            failure_sentence(&ProcessFailure::Exited, Some("loja")),
+            ProcessFailure::Exited.sentence()
+        );
     }
 }
