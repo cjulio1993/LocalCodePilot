@@ -404,6 +404,12 @@ fn pascal_entry(folder: &Path) -> Entry {
     entry_file(folder, &["pas", "pp", "lpr"], &["main.pas"])
 }
 
+/// A Kotlin program in one file. A Gradle build starts first (`gradle run`); this is the
+/// folder without one.
+fn kotlin_entry(folder: &Path) -> Entry {
+    entry_file(folder, &["kt"], &["main.kt", "Main.kt"])
+}
+
 fn assembly_entry(folder: &Path) -> Entry {
     entry_file(folder, &["asm", "nasm"], &["main.asm"])
 }
@@ -553,6 +559,7 @@ fn entries(project: &Project) -> Vec<(RuntimeKind, Entry)> {
                 RuntimeKind::Fortran => fortran_entry(folder),
                 RuntimeKind::Pascal => pascal_entry(folder),
                 RuntimeKind::Assembly => assembly_entry(folder),
+                RuntimeKind::Kotlin => kotlin_entry(folder),
                 RuntimeKind::Racket
                 | RuntimeKind::CommonLisp
                 | RuntimeKind::D
@@ -598,6 +605,7 @@ pub fn entry_hint(runtime: RuntimeKind) -> Option<&'static str> {
         RuntimeKind::Ada => "um main.adb",
         RuntimeKind::Erlang => "um main.erl",
         RuntimeKind::Groovy => "um main.groovy",
+        RuntimeKind::Kotlin => "um main.kt",
         // make exists on macOS and Linux; on Windows the app does not run Makefiles.
         RuntimeKind::Cpp if cfg!(windows) => {
             "um único programa no CMake, no Meson ou num projeto do Visual Studio"
@@ -771,6 +779,39 @@ pub(super) fn detect_entry_process(project: &Project, processes: &mut Vec<Projec
                     process.prepare = steps;
                 }
             }
+            RuntimeKind::Kotlin => {
+                // `kotlinc` builds a jar with the Kotlin runtime in it, and `java` runs it.
+                let Some(build) = crate::build_languages::build_folder(folder) else {
+                    continue;
+                };
+                let stem = Path::new(&entry)
+                    .file_stem()
+                    .map(|stem| stem.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "main".into());
+                let jar = plain_path(&build.join(format!("{stem}.jar")))
+                    .to_string_lossy()
+                    .into_owned();
+                push_process(
+                    processes,
+                    project,
+                    folder,
+                    "Compilar e executar (Kotlin)",
+                    "java",
+                    &["-jar", &jar],
+                );
+                // Unlike Pascal units, the other files of the program go to the compiler too.
+                let mut args = vec![entry.clone()];
+                args.extend(root_files(folder).into_iter().filter(|file| {
+                    *file != entry
+                        && Path::new(file)
+                            .extension()
+                            .is_some_and(|extension| extension.eq_ignore_ascii_case("kt"))
+                }));
+                args.extend(["-include-runtime".into(), "-d".into(), jar]);
+                if let Some(process) = processes.last_mut() {
+                    process.prepare = vec![step("kotlinc", args)];
+                }
+            }
             RuntimeKind::Haskell => {
                 push_process(
                     processes,
@@ -910,6 +951,59 @@ mod tests {
         let units = Folder::new("t086-units");
         units.file("main.pas", "").file("util.pas", "");
         assert!(!has_ambiguous_entry(&units.project(&[RuntimeKind::Pascal])));
+    }
+
+    #[test]
+    fn a_kotlin_file_compiles_to_a_jar_in_the_build_folder_and_java_runs_it() {
+        let folder = Folder::new("t091-kotlin");
+        folder
+            .file("main.kt", "fun main() { println(texto()) }\n")
+            .file("util.kt", "fun texto() = \"ok\"\n");
+        let project = folder.project(&[RuntimeKind::Kotlin]);
+        let mut processes = Vec::new();
+        detect_entry_process(&project, &mut processes);
+        let [process] = processes.as_slice() else {
+            panic!("{processes:?}");
+        };
+        assert_eq!(process.program, "java");
+        assert_eq!(process.args[0], "-jar");
+        let build = crate::build_languages::build_folder(&project.path).unwrap();
+        assert!(Path::new(&process.args[1]).starts_with(&build));
+        let [compile] = process.prepare.as_slice() else {
+            panic!("{:?}", process.prepare);
+        };
+        assert_eq!(compile.program, "kotlinc");
+        // The entry first, then the other files of the program, then the jar the run uses.
+        assert_eq!(
+            compile.args,
+            [
+                "main.kt",
+                "util.kt",
+                "-include-runtime",
+                "-d",
+                &process.args[1]
+            ]
+        );
+        // Two files with no main.kt: the app asks which one is the program.
+        let two = Folder::new("t091-two");
+        two.file("a.kt", "").file("b.kt", "");
+        assert!(has_ambiguous_entry(&two.project(&[RuntimeKind::Kotlin])));
+        // A Gradle build with the application plugin runs with Gradle, not kotlinc.
+        let gradle = Folder::new("t091-gradle");
+        gradle
+            .file(
+                "build.gradle.kts",
+                "plugins {\n    kotlin(\"jvm\") version \"2.1.0\"\n    application\n}\napplication { mainClass.set(\"MainKt\") }\n",
+            )
+            .file("main.kt", "fun main() {}\n");
+        let commands = crate::detect_processes(&gradle.project(&[RuntimeKind::Kotlin]))
+            .iter()
+            .map(|process| process.program.clone())
+            .collect::<Vec<_>>();
+        assert!(
+            !commands.iter().any(|program| program == "java"),
+            "{commands:?}"
+        );
     }
 
     #[test]
@@ -1092,6 +1186,7 @@ mod tests {
             ),
             (RuntimeKind::Erlang, &[("main.erl", "-module(main).\n")]),
             (RuntimeKind::Groovy, &[("main.groovy", "println 1\n")]),
+            (RuntimeKind::Kotlin, &[("main.kt", "fun main() {}\n")]),
         ];
         for (index, (runtime, files)) in cases.iter().enumerate() {
             let hint = entry_hint(*runtime).unwrap_or_else(|| panic!("{runtime}: sem dica"));

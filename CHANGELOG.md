@@ -6,10 +6,11 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ## [Não publicado]
 
-## [1.0.0-rc.3] - 2026-12-25
+## [1.0.0-rc.3] - 2026-12-26
 
 ### Adicionado
 
+- Um projeto **Kotlin sem Gradle** inicia: Iniciar compila o `main.kt` (com os outros arquivos `.kt` da pasta) com o `kotlinc` numa pasta fora do projeto e executa com o Java. Com vários arquivos `.kt` e sem `main.kt`, o cartão pede para definir qual comando usar. O LocalCodePilot ainda não instala o Kotlin: o cartão diz para instalá-lo.
 - O LocalCodePilot reconhece e inicia projetos de **Prolog** (SWI-Prolog) com um `main.pl`. Como o `.pl` também é de Perl, o app decide pelo conteúdo do arquivo; quando não dá para saber, o card diz "Este arquivo .pl pode ser Perl ou Prolog. Escolha a linguagem para iniciar." e oferece **Escolher linguagem**. A escolha fica salva no projeto e pode ser trocada em Detalhes técnicos. No Windows, **Preparar ambiente** instala o SWI-Prolog pelo winget, e a CI confere a instalação num Windows limpo.
 - O LocalCodePilot reconhece e inicia projetos de **Racket, Common Lisp, D, Nim, OCaml, Ada, Erlang e Groovy** com um arquivo de entrada (`main.rkt`, `main.lisp`, `main.d`, `main.nim`, `main.ml`, `main.adb`, `main.erl`, `main.groovy`…). D, Nim e Ada compilam numa pasta fora do projeto. No Windows, **Preparar ambiente** instala o SBCL, o DMD, o Erlang/OTP e o Groovy (com o Java 21) pelo winget, e o Nim, o OCaml e o GNAT pelo MSYS2. O Racket ainda não é instalado pelo app: o pacote do winget não confere com o instalador, e o cartão diz para instalá-lo.
 - O LocalCodePilot reconhece e inicia projetos de **COBOL, Fortran, Pascal e Assembly (NASM)** com um arquivo de entrada (`main.cob`, `main.f90`, `main.pas`, `main.asm`… ou o único arquivo da linguagem na pasta): **Iniciar** compila numa pasta fora do projeto e executa o programa. No Windows, quando falta a linguagem, o card diz "Instale COBOL" e **Preparar ambiente** instala o GnuCOBOL, o gfortran e o NASM com o GCC pelo MSYS2 (o pacote `MSYS2.MSYS2` do winget e o `pacman`), e o Free Pascal pelo winget, com permissão de administrador. A CI instala as quatro num Windows limpo, compila e roda um programa de teste.
