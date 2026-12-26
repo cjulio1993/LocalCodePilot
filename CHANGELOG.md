@@ -6,6 +6,10 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ## [Não publicado]
 
+### Adicionado
+
+- Um projeto **Kotlin sem Gradle** inicia: Iniciar compila o `main.kt` (com os outros arquivos `.kt` da pasta) com o `kotlinc` numa pasta fora do projeto e executa com o Java. Com vários arquivos `.kt` e sem `main.kt`, o cartão pede para definir qual comando usar. O LocalCodePilot ainda não instala o Kotlin: o cartão diz para instalá-lo.
+
 ## [1.0.0-rc.3] - 2026-12-25
 
 ### Adicionado

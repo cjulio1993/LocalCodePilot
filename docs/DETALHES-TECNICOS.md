@@ -98,6 +98,7 @@ Reconhecer um projeto não significa que todo o fluxo de preparação, execuçã
 | Ruby (Rails, Rack, Sinatra) | Sim | Sim | Sim: **Preparar ambiente** instala o Ruby pelo winget; `bundle install` em `vendor/bundle` do projeto | Sim (`bin/rails server`, `rackup`, `ruby app.rb`) | Sim |
 | Deno | Sim | Sim | Sim: **Preparar ambiente** instala o Deno pelo winget | Sim (`deno task dev` ou `deno run main.ts`) | Sim |
 | Kotlin (Gradle: Ktor, Spring Boot, `application`) | Sim | Sim | Não; o Gradle baixa o compilador | Sim (`gradlew run` ou `bootRun`) | Sim |
+| Kotlin sem Gradle (`main.kt`) | Sim | Sim | Não: o cartão diz para instalar o Kotlin (não há pacote no winget) | Sim: `kotlinc main.kt <outros .kt da pasta> -include-runtime -d <pasta fora do projeto>/main.jar`, depois `java -jar` | Sim, quando o programa é um servidor web |
 | Elixir (Phoenix, Mix) | Sim | Sim | Sim: **Preparar ambiente** instala o Erlang e o Elixir pelo winget; `mix deps.get`, com Hex e Rebar quando faltam | Sim (`mix phx.server` ou `mix run --no-halt`) | Sim |
 | Swift (Swift Package Manager, Vapor) | Sim | Sim | Sim: **Preparar ambiente** instala o Swift pelo winget; no Windows, precisa do Visual Studio Build Tools com C++ | Sim (`swift run`, com o ambiente do Visual Studio montado pelo app) | Sim, quando o pacote é um servidor |
 | Scala (sbt, Play) | Sim | Sim | Sim: **Preparar ambiente** instala o sbt pelo winget, e o sbt baixa as dependências | Sim (`sbt --server run`, ou `sbt run` no sbt 1.x) | Sim |
@@ -558,6 +559,7 @@ Recognizing a project does not mean that its preparation, execution, and browser
 | Ruby (Rails, Rack, Sinatra) | Yes | Yes | Yes: **Prepare environment** installs Ruby with winget; `bundle install` into the project's `vendor/bundle` | Yes (`bin/rails server`, `rackup`, `ruby app.rb`) | Yes |
 | Deno | Yes | Yes | Yes: **Prepare environment** installs Deno with winget | Yes (`deno task dev` or `deno run main.ts`) | Yes |
 | Kotlin (Gradle: Ktor, Spring Boot, `application`) | Yes | Yes | No; Gradle downloads the compiler | Yes (`gradlew run` or `bootRun`) | Yes |
+| Kotlin without Gradle (`main.kt`) | Yes | Yes | No: the card says to install Kotlin (there is no winget package) | Yes: `kotlinc main.kt <other .kt files in the folder> -include-runtime -d <folder outside the project>/main.jar`, then `java -jar` | Yes, when the program is a web server |
 | Elixir (Phoenix, Mix) | Yes | Yes | Yes: **Prepare environment** installs Erlang and Elixir with winget; `mix deps.get`, with Hex and Rebar when missing | Yes (`mix phx.server` or `mix run --no-halt`) | Yes |
 | Swift (Swift Package Manager, Vapor) | Yes | Yes | Yes: **Prepare environment** installs Swift with winget; on Windows it needs Visual Studio Build Tools with C++ | Yes (`swift run`, with the Visual Studio environment set up by the app) | Yes, when the package is a server |
 | Scala (sbt, Play) | Yes | Yes | Yes: **Prepare environment** installs sbt with winget, and sbt downloads the dependencies | Yes (`sbt --server run`, or `sbt run` on sbt 1.x) | Yes |
