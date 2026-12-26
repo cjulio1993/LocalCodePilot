@@ -6,7 +6,7 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ## [Não publicado]
 
-## [1.0.0-rc.3] - 2026-12-25
+## [1.0.0-rc.3] - 2026-12-26
 
 ### Adicionado
 
