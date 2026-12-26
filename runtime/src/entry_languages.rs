@@ -605,7 +605,7 @@ pub fn entry_hint(runtime: RuntimeKind) -> Option<&'static str> {
         RuntimeKind::Ada => "um main.adb",
         RuntimeKind::Erlang => "um main.erl",
         RuntimeKind::Groovy => "um main.groovy",
-        RuntimeKind::Kotlin => "um main.kt ou um build Gradle com o plugin application",
+        RuntimeKind::Kotlin => "um main.kt",
         // make exists on macOS and Linux; on Windows the app does not run Makefiles.
         RuntimeKind::Cpp if cfg!(windows) => {
             "um único programa no CMake, no Meson ou num projeto do Visual Studio"
