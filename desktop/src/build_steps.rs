@@ -26,6 +26,29 @@ pub(super) struct BuildJob {
 
 const MAX_BUILD_LOG_LINES: usize = 2000;
 
+/// The program of a build step: next to the programs of the earlier steps when one is there,
+/// so the gcc that links what MSYS2's nasm assembled is MSYS2's gcc; otherwise from the PATH.
+fn step_program(program: &str, toolchain: &[PathBuf], path: Option<&OsStr>) -> Option<PathBuf> {
+    toolchain
+        .iter()
+        .find_map(|folder| find_executable(program, Some(folder.as_os_str())))
+        .or_else(|| find_executable(program, path))
+}
+
+/// The PATH of a step: the program's folder, then the project's PATH (or the app's).
+fn step_path(folder: Option<&Path>, path: Option<&OsStr>) -> Option<std::ffi::OsString> {
+    let Some(folder) = folder else {
+        return path.map(ToOwned::to_owned);
+    };
+    let rest = path
+        .map(ToOwned::to_owned)
+        .or_else(|| std::env::var_os("PATH"))
+        .unwrap_or_default();
+    std::env::join_paths(std::iter::once(folder.to_path_buf()).chain(std::env::split_paths(&rest)))
+        .ok()
+        .or_else(|| path.map(ToOwned::to_owned))
+}
+
 fn run_steps(
     steps: &[PrepareStep],
     directory: &Path,
@@ -34,6 +57,8 @@ fn run_steps(
     cancel: &AtomicBool,
     current: &Mutex<Option<u32>>,
 ) -> Result<(), String> {
+    // Folders of the programs of earlier steps: the toolchain of this build (T090).
+    let mut toolchain: Vec<PathBuf> = Vec::new();
     for step in steps {
         if cancel.load(Ordering::Relaxed) {
             return Err("compilação interrompida".into());
@@ -50,8 +75,14 @@ fn run_steps(
             continue;
         }
         let _ = sender.send(BuildEvent::Line(format!("$ {}", step.command_line())));
-        let program = find_executable(&step.program, path)
+        let program = step_program(&step.program, &toolchain, path)
             .ok_or_else(|| format!("o programa '{}' não foi encontrado no PATH", step.program))?;
+        let folder = program.parent().map(Path::to_path_buf);
+        if let Some(folder) = &folder
+            && !toolchain.contains(folder)
+        {
+            toolchain.push(folder.clone());
+        }
         let mut command = Command::new(&program);
         command
             .args(&step.args)
@@ -59,7 +90,10 @@ fn run_steps(
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        if let Some(path) = path {
+        // The program's own folder first: a compiler that calls other tools by name (nim and
+        // gnatmake call gcc) gets the ones installed with it, not an older one earlier in the
+        // PATH, like the 32-bit gcc Free Pascal puts there.
+        if let Some(path) = step_path(folder.as_deref(), path) {
             command.env("PATH", path);
         }
         command.envs(localcodepilot_platform::installations::tool_environment(
@@ -265,6 +299,49 @@ mod tests {
             args: args.iter().map(|arg| (*arg).to_owned()).collect(),
             skip_if_exists,
         }
+    }
+
+    #[test]
+    fn a_later_step_uses_the_program_next_to_the_earlier_ones_before_the_path() {
+        // Free Pascal puts an old 32-bit gcc in the PATH; MSYS2 has nasm and gcc together.
+        let root = std::env::temp_dir().join(format!("lcp-t090-toolchain-{}", std::process::id()));
+        let fpc = root.join("fpc");
+        let msys = root.join("msys");
+        for folder in [&fpc, &msys] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let tool = |folder: &Path, name: &str| {
+            let file = folder.join(if cfg!(windows) {
+                format!("{name}.exe")
+            } else {
+                name.into()
+            });
+            std::fs::write(&file, "").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            file
+        };
+        let fpc_gcc = tool(&fpc, "gcc");
+        let msys_gcc = tool(&msys, "gcc");
+        let nasm = tool(&msys, "nasm");
+        let path = std::env::join_paths([&fpc, &msys]).unwrap();
+        // Windows answers with the PATHEXT spelling (nasm.EXE).
+        let found = |program: &str, toolchain: &[PathBuf]| {
+            step_program(program, toolchain, Some(&path))
+                .map(|file| file.to_string_lossy().to_lowercase())
+        };
+        let name = |file: PathBuf| Some(file.to_string_lossy().to_lowercase());
+        assert_eq!(found("nasm", &[]), name(nasm));
+        assert_eq!(found("gcc", &[]), name(fpc_gcc));
+        assert_eq!(found("gcc", std::slice::from_ref(&msys)), name(msys_gcc));
+        // The step's PATH starts at its program's folder.
+        let step = step_path(Some(&msys), Some(&path)).unwrap();
+        assert_eq!(std::env::split_paths(&step).next(), Some(msys.clone()));
+        assert_eq!(step_path(None, Some(&path)), Some(path.clone()));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn run(steps: &[PrepareStep]) -> (Result<(), String>, Vec<String>) {

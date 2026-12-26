@@ -330,18 +330,17 @@ pub fn classify_pl(text: &str) -> PlLanguage {
             continue;
         }
         prolog |= line.contains(":-");
-        perl |= [
-            "use strict",
-            "use warnings",
-            "use v5",
-            "my $",
-            "my @",
-            "my %",
-            "our $",
-            "sub ",
-        ]
-        .iter()
-        .any(|mark| line.starts_with(mark));
+        // A line opening with `use`, `sub` or `package` is Perl: Prolog loads modules with
+        // `:- use_module(...)`. The other marks do not exist in Prolog, anywhere in a line, so a
+        // one-line script (`use IO::Socket::INET;$|=1;...;my $s=...`) is Perl too.
+        perl |= ["use ", "sub ", "package "]
+            .iter()
+            .any(|mark| line.starts_with(mark))
+            || [
+                "my $", "my @", "my %", "our $", "our @", "$|", "@ARGV", "=~",
+            ]
+            .iter()
+            .any(|mark| line.contains(mark));
         semicolons |= line.ends_with(';');
     }
     let perl = perl || (semicolons && !prolog);
@@ -974,6 +973,23 @@ mod tests {
             PlLanguage::Perl
         );
         assert_eq!(classify_pl("print \"oi\\n\";\n"), PlLanguage::Perl);
+        // A one-line Perl server that ends in "}" (the regression sample of the rc.3 candidate).
+        assert_eq!(
+            classify_pl(
+                "use IO::Socket::INET;$|=1;print \"ok\\n\";my $s=IO::Socket::INET->new(LocalPort=>3106) or die;while(my $c=$s->accept){close $c}"
+            ),
+            PlLanguage::Perl
+        );
+        assert_eq!(
+            classify_pl("use Mojolicious::Lite\nget '/' => {text => 'ok'}\n"),
+            PlLanguage::Perl
+        );
+        assert_eq!(classify_pl("package Main\n"), PlLanguage::Perl);
+        // Prolog loads modules after ":-": not a Perl "use".
+        assert_eq!(
+            classify_pl(":- use_module(library(lists)).\nmain :- write(ok).\n"),
+            PlLanguage::Prolog
+        );
         // Nothing to tell, or marks of both: the person chooses.
         assert_eq!(classify_pl(""), PlLanguage::Unclear);
         assert_eq!(classify_pl("hello.\n"), PlLanguage::Unclear);
