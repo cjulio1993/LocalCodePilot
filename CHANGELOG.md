@@ -6,7 +6,7 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ## [Não publicado]
 
-## [1.0.0-rc.3] - 2026-12-24
+## [1.0.0-rc.3] - 2026-12-25
 
 ### Adicionado
 
@@ -33,6 +33,7 @@ O projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/) a parti
 
 ### Corrigido
 
+- Na página do projeto, a linha do processo em **O que roda** também diz qual projeto está usando a porta ("O projeto loja já está usando a porta 3000. Este projeto não iniciou."), como o cartão. Antes, ela dizia "Outro programa está usando a porta" e sugeria parar esse programa (#234).
 - Depois de instalar uma linguagem, o app encontra o programa mesmo quando o instalador põe no PATH uma variável que ele acabou de criar (como `%GROOVY_HOME%\bin`).
 - No Windows, um projeto que só diz a porta no log e outro programa escutando em 127.0.0.1 na mesma porta: o card mostrava **Rodando** com o site do outro programa por até 30 segundos antes do aviso. Agora o aviso "Outro programa está usando a porta …" aparece em poucos segundos.
 - **Atualizar** passa a reler o PATH do Windows. Antes, uma linguagem instalada com o app aberto (fora dele) só aparecia depois de reabrir o app, e o cartão continuava dizendo "Instale: cabal".

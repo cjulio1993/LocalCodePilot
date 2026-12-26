@@ -586,6 +586,17 @@ impl LocalCodePilot {
                                 })
                         })
                         .flatten();
+                        // The project the app started that holds the port, as on the card (T092).
+                        let port_holder = self
+                            .managed
+                            .port_holder(&command.id)
+                            .map(|holder| holder.project_name.clone());
+                        let failure_suggestion = match (&port_holder, failure_suggestion) {
+                            (Some(holder), Some(_)) if command.port_override.is_none() => {
+                                Some(port_held_suggestion(holder))
+                            }
+                            (_, suggestion) => suggestion,
+                        };
                         // Only once the port is confirmed as the project's (see the card).
                         let port_confirmed = self
                             .managed
@@ -658,7 +669,7 @@ impl LocalCodePilot {
                                 self.managed
                                     .failures
                                     .get(&command.id)
-                                    .map(ProcessFailure::sentence)
+                                    .map(|failure| failure_sentence(failure, port_holder.as_deref()))
                             })
                             .flatten();
                         let build_logs = if self.managed.running.contains_key(&command.id) {
